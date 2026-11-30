@@ -9631,14 +9631,14 @@ tr:hover .shoot-picker.is-unpicked,
 /* Categories: the tree pinned on the left, the picked one's details beside it. */
 .mg-cat-layout { overflow: hidden; }
 .po-layout > .table-scroll-y.mg-cat-list {
-  flex: 0 0 520px;
+  flex: 0 0 290px;
   max-width: 50%;
   border-right: 1px solid var(--border);
 }
 .mg-categories-table { width: 100%; min-width: 0; }
-.mg-categories-table .col-name    { width: auto; min-width: 200px; }
+.mg-categories-table .col-name    { width: auto; min-width: 150px; }
 .mg-categories-table .col-count   { width: 96px; }
-.mg-categories-table .col-status  { width: 130px; }
+.mg-categories-table .col-status  { width: 64px; }
 .mg-categories-table tbody tr[data-category-id] { cursor: pointer; }
 .mg-categories-table tbody tr.is-open td { background: var(--row-selected-bg); }
 .mg-categories-table tbody tr.is-open td:first-child { box-shadow: inset 3px 0 0 var(--text); }
@@ -13190,3 +13190,77 @@ body.is-po-detail-open .toolbar { display: none !important; }
   .som-panels { grid-template-columns: 1fr; }
   .som-panel { height: 380px; }
 }
+
+/* Compact category products, with the catalog's columns. */
+.mg-cat-products { overflow-x: auto; }
+.mg-cat-product-table { table-layout: auto; min-width: 0; width: max-content; }
+.mg-cat-product-table td { padding: 5px 10px; height: auto; }
+.mg-cat-product-table .mg-thumb { width: 36px; height: 48px; border-radius: 4px; }
+.mg-cat-product-table td[data-col="name"] { white-space: nowrap; }
+.mg-cat-product-table td[data-col="categories"] { white-space: nowrap; }
+.mg-cat-product-table .mg-cat-chips {
+  flex-wrap: wrap; align-content: flex-start; width: 320px; max-height: 44px; gap: 4px; overflow: hidden;
+}
+.mg-cat-product-table .mg-cat-chip { box-sizing: border-box; height: 20px; line-height: 18px; }
+.mg-cat-product-table tr.is-picked td { background: var(--row-selected-bg); }
+.mg-cat-product-table th { vertical-align: top; }
+
+.mg-cat-product-table th, .mg-cat-product-table td { width: auto; white-space: nowrap; }
+.mg-cat-section-head { justify-content: flex-start; flex-wrap: nowrap; overflow-x: auto; }
+.mg-cat-section-head .mg-cat-view-toggle { flex: 0 0 auto; }
+.mg-cat-section-head .mg-cat-pick-bar { flex: 1 0 auto; flex-wrap: nowrap; padding: 0; margin: 0; border: 0; background: transparent; }
+.mg-cat-section-head .btn, .mg-cat-section-head select { flex: 0 0 auto; white-space: nowrap; }
+
+/* Categories uses its own compact actions row; keep the shared header search. */
+#magentoToolbar.mg-toolbar-categories { display: none; }
+
+/* Reserve usable space for category product data and the selection controls. */
+.mg-cat-product-table th[data-col="select"],
+.mg-cat-product-table td[data-col="select"] {
+  box-sizing: border-box; width: 42px; min-width: 42px; padding: 5px 10px; text-align: center; overflow: visible;
+}
+.mg-cat-product-table .row-select { display: inline-block; width: 15px; height: 15px; margin: 0; }
+.mg-cat-product-table th[data-col="image"], .mg-cat-product-table td[data-col="image"] { min-width: 56px; }
+.mg-cat-product-table th[data-col="sku"], .mg-cat-product-table td[data-col="sku"] { min-width: 150px; }
+.mg-cat-product-table th[data-col="name"], .mg-cat-product-table td[data-col="name"] { min-width: 240px; }
+.mg-cat-product-table th[data-col="color"], .mg-cat-product-table td[data-col="color"] { min-width: 140px; }
+.mg-cat-product-table th[data-col="type"], .mg-cat-product-table td[data-col="type"] { min-width: 92px; padding-left: 6px; padding-right: 6px; }
+.mg-cat-product-table th[data-col="categories"], .mg-cat-product-table td[data-col="categories"] { min-width: 340px; width: 340px; }
+.mg-cat-product-table th[data-col="qty"], .mg-cat-product-table td[data-col="qty"] { min-width: 56px; padding-left: 6px; padding-right: 6px; }
+.mg-cat-product-table th[data-col="preOrderDate"], .mg-cat-product-table td[data-col="preOrderDate"] {
+  box-sizing: border-box; width: 92px; min-width: 92px; max-width: 92px; padding-left: 4px; padding-right: 4px;
+}
+.mg-cat-product-table th[data-col="preOrderDate"] .th-label { white-space: normal; }
+.mg-cat-product-table td[data-col="qty"], .mg-cat-product-table td[data-col="price"] { text-align: right; }
+
+.mg-cat-product-table th[data-col="visibility"], .mg-cat-product-table td[data-col="visibility"] { min-width: 180px; }
+
+/* Available Simple products share a quiet tint on both Magento tables. */
+.mg-products-table tr.mg-row-available:not(.is-open):not(.row-quick-selected):not(:hover):not(:has(input.row-select:checked)) > td,
+.mg-cat-product-table tr.mg-row-available:not(.is-picked):not(.row-quick-selected):not(:hover):not(:has(input.row-select:checked)) > td { background: rgba(25, 160, 110, 0.045); }
+.mg-cat-product-table th[data-col^="n41"], .mg-cat-product-table td[data-col^="n41"] { min-width: 60px; padding-left: 5px; padding-right: 5px; }
+.mg-cat-product-table td[data-col^="n41"] { text-align: right; }
+
+/* Only product rows scroll; category details, actions and column heads stay visible. */
+.mg-cat-layout .mg-cat-detail { display: flex; flex-direction: column; min-height: 0; overflow: hidden; padding-bottom: 16px; }
+.mg-cat-detail-head { flex: 0 0 auto; }
+.mg-cat-detail .mg-cat-section { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; overflow: hidden; }
+.mg-cat-detail .mg-cat-section-head { flex: 0 0 auto; }
+.mg-cat-detail .mg-cat-products { display: block; flex: 1 1 0; min-height: 0; overflow: auto; }
+.mg-cat-product-table { border-collapse: separate; border-spacing: 0; }
+.mg-cat-product-table thead th { position: sticky; top: 0; z-index: 3; background: var(--header-bg); }
+.mg-cat-detail .mg-cat-muted, .mg-cat-detail .mg-cat-error, .mg-cat-detail .mg-cat-more { flex: 0 0 auto; }
+@media (max-width: 900px) {
+  .mg-cat-layout { overflow: hidden; }
+  .po-layout > .table-scroll-y.mg-cat-list { max-height: 25vh; }
+}
+
+.mg-cat-product-table th[data-col="updatedAt"], .mg-cat-product-table td[data-col="updatedAt"] { min-width: 92px; padding-left: 5px; padding-right: 5px; }
+.mg-cat-product-table th[data-col^="n41"] .th-filter-hit,
+.mg-cat-product-table th[data-col="qty"] .th-filter-hit,
+.mg-cat-product-table th[data-col="type"] .th-filter-hit,
+.mg-cat-product-table th[data-col="preOrderDate"] .th-filter-hit,
+.mg-cat-product-table th[data-col="updatedAt"] .th-filter-hit { width: 14px; margin-left: 0; }
+
+.mg-cat-product-table th[data-col="status"], .mg-cat-product-table td[data-col="status"] { min-width: 118px; }
+.mg-cat-product-table th[data-col="available"], .mg-cat-product-table td[data-col="available"] { min-width: 120px; }

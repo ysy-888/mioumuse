@@ -195,6 +195,7 @@ async function loadMgCatalogSalable() {
 
 function refreshMgAvailability() {
   renderMgProducts();
+  if (mgSubview === "categories") renderMgCategoryDetail();
   renderMgAvailControls();
   if (mgPane) renderMagentoPane();
   refreshStyleMgViews();

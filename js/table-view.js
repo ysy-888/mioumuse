@@ -25,6 +25,12 @@ const TABLE_VIEW_TABLES = [
   { id: "poTable", label: "Photoshoots · POs", view: "pos" },
   { id: "soTable", label: "N41 · Orders", view: "n41Orders" },
   { id: "mgProductsTable", label: "Magento · Products", view: "magento" },
+  {
+    id: "mgCatProductsTable", label: "Magento · Category products", view: "magento",
+    columns: () => [{ col: "select", label: "Select (tick box)" }, ...MG_CAT_COLUMNS.map(([col, label]) => ({ col, label }))],
+    defaultHidden: ["sku"],
+    apply: () => { if (mgSubview === "categories") renderMgCategoryDetail(); },
+  },
   { id: "mgOrdersTable", label: "Magento · Orders", view: "magento" },
   { id: "mgCustomersTable", label: "Magento · Customers", view: "magento" },
   { id: "mgEventsTable", label: "Magento · Events", view: "magento" },
@@ -197,7 +203,7 @@ function redrawAfterTableView() {
 /** The table on the page you're looking at. */
 function currentTableViewTarget() {
   const view = getCurrentAppView();
-  if (view === "magento") return { orders: "mgOrdersTable", customers: "mgCustomersTable", events: "mgEventsTable" }[mgSubview] ?? "mgProductsTable";
+  if (view === "magento") return { categories: "mgCatProductsTable", orders: "mgOrdersTable", customers: "mgCustomersTable", events: "mgEventsTable" }[mgSubview] ?? "mgProductsTable";
   return TABLE_VIEW_TABLES.find(t => t.view === view)?.id ?? TABLE_VIEW_TABLES[0].id;
 }
 
@@ -452,10 +458,10 @@ function resetTableViewDraft() {
 
 /** Call after every table's own init, so their headers are fully set up. */
 function initTableViews() {
-  TABLE_VIEW_TABLES.forEach(({ id, columns: customColumns }) => {
+  TABLE_VIEW_TABLES.forEach(({ id, columns: customColumns, defaultHidden = [] }) => {
     if (customColumns) {
       const state = { columns: customColumns().map(c => ({ ...c, th: null, colEl: null })), hasCols: false, current: null };
-      state.current = normalizeTableView(state, readSavedTableView(id));
+      state.current = normalizeTableView(state, readSavedTableView(id) ?? { hidden: defaultHidden });
       tableViewState.set(id, state);
       applyTableView(id);
       return;

@@ -198,7 +198,7 @@ function formatMgPrice(value) {
 function formatMgQty(product) {
   // A grouped style has no qty of its own — left blank.
   if (product.type === "grouped") return "";
-  if (product.qty === null) return EMPTY_DISPLAY;
+  if (product.qty === null || product.qty === undefined) return EMPTY_DISPLAY;
   return String(Number.isInteger(product.qty) ? product.qty : product.qty.toFixed(2));
 }
 
@@ -527,9 +527,10 @@ function showMagentoSubview(view) {
 function renderMagentoSubview() {
   const view = mgSubview;
   const products = view === "products";
+  // Keep the header search active while removing the empty Categories toolbar row.
+  document.getElementById("magentoToolbar")?.classList.toggle("mg-toolbar-categories", view === "categories");
   const show = {
     mgProductControls: products,
-    mgCategoryControls: view === "categories",
     mgOrderControls: view === "orders",
     mgCustomerControls: view === "customers",
     mgEventControls: view === "events",
@@ -550,12 +551,12 @@ function renderMagentoSubview() {
   if (search) {
     search.placeholder = {
       products: "Search SKU or name",
-      categories: "Search categories",
+      categories: "Search Style # / Color",
       orders: "Search order #, name, email or company",
       customers: "Search name, email or company",
       events: "Search events",
     }[view];
-    search.value = products ? mgQuery.search : view === "categories" ? mgCategorySearch : view === "events" ? mgEventsQuery.search : MG_SALES[view].query.search;
+    search.value = products ? mgQuery.search : view === "categories" ? mgCatProductSearch : view === "events" ? mgEventsQuery.search : MG_SALES[view].query.search;
     syncHeaderSearch();
   }
   if (!products) closeMagentoPane();
@@ -907,6 +908,11 @@ function formatMgN41Qty(product, field) {
   return value === null || value === 0 ? EMPTY_DISPLAY : value.toLocaleString();
 }
 
+/** Match the Available pill; unknown availability never gets a highlight. */
+function isMgAvailableSimple(product) {
+  return product.type === "simple" && mgAvailability(product.sku).available === true;
+}
+
 function renderMgProducts() {
   updateMgCounter();
   renderMgPager();
@@ -939,6 +945,7 @@ function renderMgProducts() {
     // Name and SKU go grey when the product isn't showing on the webstore
     // (not just when it's disabled); while that's still unknown, they don't.
     if (mgAvailability(product.sku).available === false) tr.classList.add("mg-row-unavailable");
+    tr.classList.toggle("mg-row-available", isMgAvailableSimple(product));
     if (role) tr.classList.add(`mg-group-${role}`);
     cols.forEach(col => {
       const td = document.createElement("td");
@@ -1538,12 +1545,8 @@ function revertMagentoPane() {
 
 // ── Categories view ──────────────────────────────────────────────────────────
 
-let mgCategorySearch = "";
-
 function visibleMgCategories() {
-  const showInactive = document.getElementById("mgShowInactive")?.checked ?? true;
-  const q = mgCategorySearch.trim().toLowerCase();
-  return mgCategories.filter(c => (showInactive || c.isActive) && (!q || c.path.toLowerCase().includes(q)));
+  return mgCategories;
 }
 
 function renderMgCategoriesTable() {
@@ -1551,14 +1554,14 @@ function renderMgCategoriesTable() {
   const tbody = document.getElementById("mgCategoriesBody");
   if (!tbody) return;
   const message = text => {
-    tbody.innerHTML = `<tr class="state-row"><td colspan="3">${escapeHtml(text)}</td></tr>`;
+    tbody.innerHTML = `<tr class="state-row"><td colspan="2">${escapeHtml(text)}</td></tr>`;
   };
   if (mgStore?.error) return message(mgStore.error);
   if (!mgStore) return message("Loading categories…");
   const shown = visibleMgCategories();
   if (!shown.length) return message(mgCategories.length ? "No categories match." : "No categories in Magento yet.");
 
-  const q = mgCategorySearch.trim();
+  const q = "";
   setActiveSearchQuery(q.toLowerCase());
   tbody.replaceChildren(...shown.map(c => {
     const tr = document.createElement("tr");
@@ -1581,14 +1584,10 @@ function renderMgCategoriesTable() {
       name.appendChild(path);
     }
 
-    const count = document.createElement("td");
-    count.className = "mg-num";
-    count.textContent = c.productCount.toLocaleString();
-
     const active = document.createElement("td");
     active.appendChild(createMgCategoryActiveSwitch(c));
 
-    tr.append(name, count, active);
+    tr.append(name, active);
     tr.classList.toggle("is-open", c.id === mgCatSelectedId);
     tr.setAttribute("aria-selected", String(c.id === mgCatSelectedId));
     // Click the row (not its name box or switch) to open its details.
@@ -1659,19 +1658,25 @@ async function loadMgCategoryStyles(id) {
     if (!mgIndex) throw new Error(mgIndexError || "Couldn't check which colours are available.");
     st.skus ??= emailColorSkus("", id);
     st.total = st.skus.length;
-    const next = st.skus.slice(st.products.length, st.products.length + MG_CAT_PAGE);
+    const cursor = st.cursor ?? 0;
+    const next = st.skus.slice(cursor, cursor + MG_CAT_PAGE);
     if (next.length) {
       const page = await callMagento("products", { page: 1, pageSize: next.length, ...MG_DEFAULT_SORT, skus: next, withStock: false });
-      const items = (page?.items ?? []).map(applyMgGroups);
+      const items = (page?.items ?? []).map(p => applyMgGroups(fillMgStockFromIndex(p)));
       const bySku = new Map(items.map(p => [p.sku, p]));
       if (mgCatStyles !== st) return;
       st.products.push(...next.map(sku => bySku.get(sku)).filter(Boolean));
+      st.cursor = cursor + next.length;
+      if (st.cursor >= st.skus.length) st.total = st.products.length;
     }
   } catch (err) {
     st.error = err.message || "Couldn't load the colours.";
   }
   st.loading = false;
-  if (mgCatStyles === st) renderMgCategoryDetail();
+  if (mgCatStyles === st) {
+    renderMgCategoryDetail();
+    if (!st.error && st.cursor < st.skus.length) loadMgCategoryStyles(id);
+  }
 }
 
 function setMgCatView(view) {
@@ -1685,23 +1690,29 @@ function setMgCatView(view) {
 /** The next page of the category's products, added below the ones shown. */
 async function loadMgCategoryProducts(id) {
   if (mgCatDetail?.id !== id) return;
+  const detail = mgCatDetail;
+  if (detail.fetching) return;
+  detail.fetching = true;
+  detail.error = "";
   mgCatDetail.loading = true;
   renderMgCategoryDetail();
   try {
-    const page = await callMagento("products", { page: mgCatDetail.page + 1, pageSize: MG_CAT_PAGE, ...MG_DEFAULT_SORT, categoryId: id, withStock: false });
-    if (mgCatDetail?.id !== id) return;
-    const items = page.items.map(applyMgGroups);
+    const page = await callMagento("products", { page: mgCatDetail.page + 1, pageSize: MG_CAT_PAGE, ...MG_DEFAULT_SORT, categoryId: id, withStock: !mgIndex });
+    if (mgCatDetail !== detail) return;
+    const items = page.items.map(p => applyMgGroups(mgIndex ? fillMgStockFromIndex(p) : p));
     await fillMgStyleImages(items);
-    if (mgCatDetail?.id !== id) return;
+    if (mgCatDetail !== detail) return;
     mgCatDetail.products.push(...items);
-    mgCatDetail.total = page.total;
+    mgCatDetail.total = page.items.length ? page.total : mgCatDetail.products.length;
     mgCatDetail.page += 1;
   } catch (err) {
-    if (mgCatDetail?.id !== id) return;
+    if (mgCatDetail !== detail) return;
     mgCatDetail.error = err.message || "Couldn't load the products.";
   }
+  detail.fetching = false;
   mgCatDetail.loading = false;
   renderMgCategoryDetail();
+  if (!mgCatDetail.error && mgCatDetail.products.length < mgCatDetail.total) loadMgCategoryProducts(id);
 }
 
 /**
@@ -1869,12 +1880,17 @@ function renderMgCategoryDetail() {
   // Keep the caret where it was when products arrive mid-typing.
   const focused = document.activeElement?.classList.contains("mg-cat-edit-input") ? document.activeElement : null;
   const caret = focused ? [focused.selectionStart, focused.selectionEnd] : null;
+  if (openColumnFilter?.th.closest("table")?.id === "mgCatProductsTable") closeColumnFilterPopover();
+  const scrollLeft = el.querySelector(".mg-cat-products")?.scrollLeft ?? 0;
+  const scrollTop = el.querySelector(".mg-cat-products")?.scrollTop ?? 0;
 
   const head = document.createElement("header");
   head.className = "mg-cat-detail-head";
   head.append(createMgCategoryNameBlock(category), createMgCategoryUrlBlock(category));
 
   el.replaceChildren(head, createMgCategoryProductsSection());
+  const scroller = el.querySelector(".mg-cat-products");
+  if (scroller) { scroller.scrollLeft = scrollLeft; scroller.scrollTop = scrollTop; }
   if (caret) {
     const input = el.querySelector(".mg-cat-edit-input");
     input?.focus();
@@ -1994,21 +2010,14 @@ const isMgCatPickable = p => p.type !== "grouped" && isEmailColorAvailable(p.sku
 function createMgCategoryPickBar(d) {
   const bar = document.createElement("div");
   bar.className = "mg-cat-pick-bar";
-  const pickable = d.products.filter(isMgCatPickable);
+  const pickable = visibleMgCategoryProducts(d.products);
   const picked = d.products.filter(p => mgCatPicked.has(p.sku));
-
-  const text = document.createElement("span");
-  text.className = "mg-cat-pick-text";
-  text.textContent = picked.length
-    ? `${picked.length} ${picked.length === 1 ? "colour" : "colours"} selected`
-    : mgIndex ? "Tick available colours to add them to an email." : "Checking which colours are available…";
-  bar.append(text);
 
   const allPicked = pickable.length > 0 && pickable.every(p => mgCatPicked.has(p.sku));
   const all = document.createElement("button");
   all.type = "button";
   all.className = "btn";
-  all.textContent = allPicked ? "Clear" : `Select all available (${pickable.length})`;
+  all.textContent = allPicked ? "Clear" : `Select all shown (${pickable.length})`;
   all.disabled = !pickable.length && !picked.length;
   all.addEventListener("click", () => {
     if (allPicked) mgCatPicked.clear();
@@ -2027,6 +2036,14 @@ function createMgCategoryPickBar(d) {
     });
     bar.append(clear);
   }
+
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.className = "btn";
+  remove.textContent = "Remove from Category";
+  remove.disabled = !picked.length;
+  remove.addEventListener("click", () => removeMgCategoryProducts(picked));
+  bar.append(remove);
 
   if (!mgCatEmailChoices) {
     mgCatEmailChoices = [];
@@ -2053,7 +2070,8 @@ function createMgCategoryPickBar(d) {
   add.type = "button";
   add.className = "btn btn-primary mg-cat-pick-add";
   add.textContent = choices.length === 1 ? `Add to ${choices[0].label}` : "Add to email";
-  add.disabled = !picked.length || !choices.length;
+  const emailPicked = picked.filter(isMgCatPickable);
+  add.disabled = !emailPicked.length || !choices.length;
   add.addEventListener("click", async () => {
     const choice = choices.find(c => key(c) === mgCatEmailChoice);
     if (!choice) return;
@@ -2061,7 +2079,7 @@ function createMgCategoryPickBar(d) {
     add.textContent = "Adding…";
     try {
       // With their styles' links, in the order they're listed here.
-      addStylesToEmail(choice.templateId, choice.gridKey, await loadEmailColors(picked.map(p => p.sku)));
+      addStylesToEmail(choice.templateId, choice.gridKey, await loadEmailColors(emailPicked.map(p => p.sku)));
     } catch (err) {
       showIndicator(err.message || "Couldn't load those colours.", "error");
       renderMgCategoryDetail();
@@ -2069,6 +2087,194 @@ function createMgCategoryPickBar(d) {
   });
   bar.append(add);
   return bar;
+}
+
+let mgCatProductSearch = "";
+let mgCatProductSort = { col: "name", dir: 1 };
+const MG_CAT_COLUMNS = [
+  ["image", "Photo"], ["sku", "SKU / Style #"], ["name", "Name"],
+  ["color", "Color"], ["type", "Type"], ["status", "Status"], ["available", "Available"],
+  ["price", "Price"], ["qty", "Qty"],
+  ["n41Inv", "Inv Qty"], ["n41Oh", "OH"], ["n41Wip", "WIP"], ["n41Oo", "OO"], ["n41Ats", "N41 ATS"],
+  ["visibility", "Visibility"],
+  ["categories", "Categories"], ["preOrderDate", "Preorder date"], ["updatedAt", "Updated"],
+];
+function mgCategoryShownColumns() {
+  const view = getTableView("mgCatProductsTable");
+  if (!view) return MG_CAT_COLUMNS.filter(([col]) => col !== "sku");
+  const columns = new Map(MG_CAT_COLUMNS);
+  return view.order.filter(col => columns.has(col) && !view.hidden.includes(col))
+    .map(col => [col, columns.get(col)]);
+}
+function mgCategoryCellValue(p, col) {
+  if (MG_N41_QTY[col]) return p.type === "grouped" ? "" : numOrNull(mgProductStyles(p)[0]?.[MG_N41_QTY[col]]) ?? "";
+  if (col === "type") return MG_TYPES[p.type] ?? p.type;
+  if (col === "available") {
+    if (p.type === "grouped") return "";
+    const { available } = mgAvailability(p.sku);
+    return available === true ? "Available" : available === false ? "Not available" : "?";
+  }
+  if (col === "status") return MG_STATUS[p.status] ?? "";
+  if (col === "visibility") return MG_VISIBILITY[p.visibility] ?? "";
+  if (col === "categories") return (p.categoryIds ?? []).map(getMgCategoryPath).join(", ");
+  return p[col] ?? "";
+}
+function visibleMgCategoryProducts(products) {
+  const terms = mgCatProductSearch.toLowerCase().trim().split(/\s+/).filter(Boolean);
+  return products.filter(p => {
+    const text = `${p.sku} ${p.color ?? ""} ${p.name ?? ""}`.toLowerCase();
+    return terms.every(t => text.includes(t)) && mgCategoryShownColumns()
+      .every(([col]) => col === "image" || columnFilterPasses("mgCatProductsTable", col, String(mgCategoryCellValue(p, col))));
+  }).sort((a, b) => {
+    const col = mgCatProductSort.col;
+    if (!col) return 0;
+    const x = mgCategoryCellValue(a, col), y = mgCategoryCellValue(b, col);
+    return mgCatProductSort.dir * (["price", "qty"].includes(col) || MG_N41_QTY[col]
+      ? Number(x) - Number(y) : String(x).localeCompare(String(y), undefined, { numeric: true }));
+  });
+}
+async function removeMgCategoryProducts(products) {
+  const id = mgCatSelectedId;
+  const category = mgCategoryById.get(id);
+  const skus = [...new Set(products.map(p => p.sku))];
+  if (!skus.length || skus.some(sku => !mgRequireUniqueSku(sku))) return;
+  if (!confirm(`Remove ${skus.length} selected products from "${category.name}"?`)) return;
+  setAppLoading(true, "Removing products from category…");
+  try {
+    const results = [];
+    for (let i = 0; i < skus.length; i += 500) {
+      const res = await callMagento("bulk", { skus: skus.slice(i, i + 500), op: "removeCategory", categoryId: id });
+      results.push(...(res.results ?? []));
+    }
+    const removed = new Set(results.filter(r => r.ok).map(r => r.sku));
+    removed.forEach(sku => {
+      mgCatPicked.delete(sku);
+      const p = mgIndex?.get(sku);
+      if (p) p.categoryIds = (p.categoryIds ?? []).filter(c => String(c) !== String(id));
+    });
+    category.productCount = Math.max(0, category.productCount - removed.size);
+    if (mgCatSelectedId === id) {
+      await loadMgCategoryDetail(id);
+      results.filter(r => !r.ok).forEach(r => mgCatPicked.add(r.sku));
+    }
+    renderMgCategoriesTable();
+    showIndicator(`${removed.size} removed${results.some(r => !r.ok) ? "; some products could not be removed" : ""}`, results.some(r => !r.ok) ? "error" : "success");
+  } catch (err) {
+    showIndicator(err.message || "Couldn't remove products.", "error");
+  } finally { setAppLoading(false); }
+}
+function createMgCategoryProductTable(d) {
+  if (mgIndex) d.products.forEach(p => { if (p.qty == null) fillMgStockFromIndex(p); });
+  rememberMgProducts(d.products);
+  const wrap = document.createElement("div");
+  wrap.className = "mg-cat-products";
+  const table = document.createElement("table");
+  table.id = "mgCatProductsTable";
+  table.className = "record-table mg-cat-product-table";
+  registerColumnSort(table.id, (col, dir) => {
+    mgCatProductSort = { col: dir ? col : null, dir: dir === "desc" ? -1 : 1 };
+    renderMgCategoryDetail();
+  });
+  const columns = mgCategoryShownColumns();
+  const head = table.createTHead();
+  const labels = head.insertRow();
+  const selectHead = document.createElement("th");
+  selectHead.dataset.col = "select";
+  selectHead.className = "th-select th-no-sort";
+  const selectAll = document.createElement("input");
+  selectAll.type = "checkbox";
+  selectAll.className = "row-select";
+  selectAll.setAttribute("aria-label", "Select all shown products");
+  const shown = visibleMgCategoryProducts(d.products);
+  const selectedCount = shown.filter(p => mgCatPicked.has(p.sku)).length;
+  selectAll.checked = shown.length > 0 && selectedCount === shown.length;
+  selectAll.indeterminate = selectedCount > 0 && selectedCount < shown.length;
+  selectAll.disabled = !shown.length;
+  selectAll.addEventListener("change", () => {
+    shown.forEach(p => { if (selectAll.checked) mgCatPicked.add(p.sku); else mgCatPicked.delete(p.sku); });
+    renderMgCategoryDetail();
+  });
+  selectHead.append(selectAll);
+  labels.appendChild(selectHead);
+  columns.forEach(([col, label]) => {
+    const th = document.createElement("th");
+    th.dataset.col = col;
+    if (col === "image") { th.textContent = label; labels.append(th); return; }
+    th.setAttribute("aria-sort", mgCatProductSort.col === col ? (mgCatProductSort.dir === 1 ? "ascending" : "descending") : "none");
+    th.textContent = label;
+    th.classList.toggle("sorted-asc", mgCatProductSort.col === col && mgCatProductSort.dir === 1);
+    th.classList.toggle("sorted-desc", mgCatProductSort.col === col && mgCatProductSort.dir === -1);
+    const selection = getColumnFilterSelection(table.id, col);
+    initColumnFilter(table.id, col, {
+      el: th,
+      options: () => {
+        const counts = new Map();
+        d.products.forEach(p => {
+          const key = String(mgCategoryCellValue(p, col));
+          counts.set(key, (counts.get(key) ?? 0) + 1);
+        });
+        return [...counts].sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }))
+          .map(([key, count]) => ({ key, label: key || EMPTY_DISPLAY, count }));
+      },
+      onChange: () => renderMgCategoryDetail(),
+    });
+    setColumnFilterSelection(table.id, col, selection);
+    labels.append(th);
+  });
+  const body = table.createTBody();
+  setActiveSearchQuery(mgCatProductSearch.toLowerCase());
+  visibleMgCategoryProducts(d.products).forEach(p => {
+    const row = body.insertRow();
+    row.className = "clickable-row";
+    row.classList.toggle("is-picked", mgCatPicked.has(p.sku));
+    row.classList.toggle("mg-row-available", isMgAvailableSimple(p));
+    const pick = document.createElement("input");
+    pick.type = "checkbox";
+    pick.className = "row-select";
+    pick.checked = mgCatPicked.has(p.sku);
+    pick.setAttribute("aria-label", `Select ${p.sku}`);
+    pick.addEventListener("change", () => {
+      if (pick.checked) mgCatPicked.add(p.sku); else mgCatPicked.delete(p.sku);
+      renderMgCategoryDetail();
+    });
+    const selectCell = row.insertCell();
+    selectCell.dataset.col = "select";
+    selectCell.append(pick);
+    columns.forEach(([col]) => {
+      const td = row.insertCell();
+      td.dataset.col = col;
+      if (col === "image") td.append(createMgThumb(p.thumbImage ? { ...p, image: p.thumbImage } : p));
+      else if (col === "type") td.append(createMgTypePill(p.type));
+      else if (col === "status") td.append(createMgStatusSwitch(p, { onSaved: () => {
+        // Both category views keep their own row objects.
+        for (const list of [mgCatDetail?.products, mgCatStyles?.products]) {
+          list?.filter(item => item.sku === p.sku).forEach(item => Object.assign(item, p));
+        }
+        renderMgCategoryDetail();
+      } }));
+      else if (col === "available") { if (p.type !== "grouped") td.append(createMgAvailCell(p)); }
+      else if (col === "categories") td.append(createMgCategoryChips(p));
+      else if (col === "price") td.textContent = formatMgPrice(p.price);
+      else if (col === "qty") td.textContent = formatMgQty(p);
+      else if (MG_N41_QTY[col]) {
+        td.className = "mg-num";
+        td.textContent = formatMgN41Qty(p, MG_N41_QTY[col]);
+      }
+      else if (col === "updatedAt" || col === "preOrderDate") td.textContent = formatMgDate(p[col]);
+      else mountSearchHighlightedText(td, String(mgCategoryCellValue(p, col)) || EMPTY_DISPLAY);
+      td.title = String(mgCategoryCellValue(p, col));
+    });
+    row.addEventListener("click", e => {
+      if (!e.target.closest("input, button, a")) openMagentoPane(p.sku);
+    });
+  });
+  if (!body.rows.length) {
+    const cell = body.insertRow().insertCell();
+    cell.colSpan = columns.length + 1;
+    cell.textContent = d.loading ? "Loading products…" : "No products match.";
+  }
+  wrap.append(table);
+  return wrap;
 }
 
 function createMgCategoryProductsSection() {
@@ -2079,8 +2285,6 @@ function createMgCategoryProductsSection() {
 
   const head = document.createElement("div");
   head.className = "mg-cat-section-head";
-  const h = document.createElement("h3");
-  h.textContent = "Products";
   const toggle = document.createElement("div");
   toggle.className = "mg-cat-view-toggle";
   toggle.setAttribute("role", "group");
@@ -2098,7 +2302,12 @@ function createMgCategoryProductsSection() {
     b.addEventListener("click", () => setMgCatView(view));
     toggle.append(b);
   });
-  head.append(h, toggle);
+  const viewOptions = document.createElement("button");
+  viewOptions.type = "button";
+  viewOptions.className = "btn";
+  viewOptions.textContent = "Table view";
+  viewOptions.addEventListener("click", () => openTableView("mgCatProductsTable"));
+  head.append(toggle, createMgCategoryPickBar(d), viewOptions);
   section.appendChild(head);
 
   if (d.error) section.appendChild(Object.assign(document.createElement("p"), { className: "mg-cat-error", textContent: d.error }));
@@ -2109,73 +2318,10 @@ function createMgCategoryProductsSection() {
     }));
   }
 
-  const hasColors = d.products.some(p => p.type !== "grouped");
-  if (hasColors) section.appendChild(createMgCategoryPickBar(d));
-
-  const list = document.createElement("div");
-  list.className = "mg-cat-products";
-  d.products.forEach(p => {
-    const card = document.createElement("div");
-    card.className = "mg-cat-product";
-    const row = document.createElement("button");
-    row.type = "button";
-    row.className = "mg-cat-product-open";
-    row.title = "Open the product";
-    const thumb = createMgThumb(p.thumbImage ? { ...p, image: p.thumbImage } : p);
-    const main = document.createElement("span");
-    main.className = "mg-cat-product-main";
-    const sku = document.createElement("span");
-    sku.className = "mg-cat-product-sku";
-    sku.textContent = p.sku;
-    const name = document.createElement("span");
-    name.className = "mg-cat-product-name";
-    name.textContent = p.name && p.name !== p.sku ? p.name : "";
-    main.append(sku, name);
-    const tags = document.createElement("span");
-    tags.className = "mg-cat-product-tags";
-    tags.append(createMgTypePill(p.type));
-    if (Number(p.status) !== 1) {
-      const off = document.createElement("span");
-      off.className = "mg-cat-product-off";
-      off.textContent = "Disabled";
-      tags.append(off);
-    }
-    if (Number(p.status) === 1 && mgAvailability(p.sku).available === false) {
-      const no = document.createElement("span");
-      no.className = "mg-cat-product-off";
-      no.textContent = "Not available";
-      no.title = mgAvailability(p.sku).reasons.join("; ");
-      tags.append(no);
-    }
-    row.append(thumb, main, tags);
-    row.addEventListener("click", () => openMagentoPane(p.sku));
-    if (p.type !== "grouped") {
-      const can = isMgCatPickable(p);
-      const pick = document.createElement("input");
-      pick.type = "checkbox";
-      pick.className = "mg-cat-pick";
-      pick.disabled = !can;
-      pick.checked = can && mgCatPicked.has(p.sku);
-      pick.title = can ? "Select for an email" : "Not available on the webstore, so it can't go in an email";
-      pick.setAttribute("aria-label", `Select ${p.sku}`);
-      pick.addEventListener("change", () => {
-        if (pick.checked) mgCatPicked.add(p.sku);
-        else mgCatPicked.delete(p.sku);
-        renderMgCategoryDetail();
-      });
-      card.classList.toggle("is-picked", pick.checked);
-      card.append(pick);
-    } else if (hasColors) {
-      // Lines the photo up with the colours' (which have a checkbox).
-      card.append(Object.assign(document.createElement("span"), { className: "mg-cat-pick is-space" }));
-    }
-    card.append(row);
-    list.appendChild(card);
-  });
-  section.appendChild(list);
+  section.appendChild(createMgCategoryProductTable(d));
 
   if (d.loading) {
-    section.appendChild(Object.assign(document.createElement("p"), { className: "mg-cat-muted", textContent: styles ? "Loading colours…" : "Loading products…" }));
+    section.appendChild(Object.assign(document.createElement("p"), { className: "mg-cat-muted", textContent: `Loading ${styles ? "colours" : "products"}… ${d.products.length} loaded. Search, sort and filters include each batch as it arrives.` }));
   } else if (d.products.length < d.total) {
     const more = document.createElement("button");
     more.type = "button";
@@ -2194,7 +2340,9 @@ function createMgCategoryActiveSwitch(category) {
   const paint = () => {
     btn.classList.toggle("is-on", category.isActive);
     btn.setAttribute("aria-pressed", category.isActive ? "true" : "false");
-    btn.innerHTML = `<span class="mg-switch-track" aria-hidden="true"><span class="mg-switch-knob"></span></span><span class="mg-switch-label">${category.isActive ? "Active" : "Inactive"}</span>`;
+    btn.setAttribute("aria-label", `${category.name}: ${category.isActive ? "Active" : "Inactive"}`);
+    btn.title = category.isActive ? "Active" : "Inactive";
+    btn.innerHTML = `<span class="mg-switch-track" aria-hidden="true"><span class="mg-switch-knob"></span></span>`;
   };
   paint();
   btn.addEventListener("click", async () => {
@@ -2351,8 +2499,8 @@ function initMagento() {
   document.getElementById("mgSearchInput")?.addEventListener("input", e => {
     const value = e.target.value;
     if (mgSubview === "categories") {
-      mgCategorySearch = value;
-      renderMgCategoriesTable();
+      mgCatProductSearch = value;
+      renderMgCategoryDetail();
       return;
     }
     if (mgSubview === "events") {
@@ -2367,7 +2515,6 @@ function initMagento() {
       else setMgQuery({ search: value.trim() });
     }, 350);
   });
-  document.getElementById("mgShowInactive")?.addEventListener("change", renderMgCategoriesTable);
 
   document.querySelectorAll("#mgProductsTable thead th[data-col]").forEach(th => {
     if (!MG_SORTABLE.has(th.dataset.col)) th.classList.add("th-no-sort");
