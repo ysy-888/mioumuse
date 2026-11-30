@@ -101,7 +101,7 @@ let mgSalableWarned = false;
 let mgTableRenderWaiting = false;
 
 /** The helper version this app expects (HELPER_VERSION in supabase/functions/magento). */
-const MG_HELPER_VERSION = "2026-11-24.3";
+const MG_HELPER_VERSION = "2026-11-25.4";
 
 /** Per action, the last call's timing: { roundTripMs, totalMs, authMs, magentoCalls, magentoMs, slowest… }. */
 const mgTimings = {};
@@ -159,6 +159,7 @@ async function callMagento(action, params = {}) {
     throw err;
   }
   noteMgTiming(action, data?.timing, performance.now() - started);
+  if (["cancelOrders", "reconcileClosedOrders", "shipOrder"].includes(action)) invalidateMgN41OrderIndex();
   return data?.data;
 }
 
@@ -992,6 +993,8 @@ function renderMgProducts() {
 }
 
 function renderMgPager() {
+  // Product refreshes also run while Orders/Customers are open. Never replace their controls.
+  if (mgSubview !== "products") return;
   const pager = document.getElementById("mgPager");
   if (!pager) return;
   const { total } = mgPage;

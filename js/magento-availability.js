@@ -752,6 +752,12 @@ function styleMgAvailability(style) {
 
 /** For sorting and the column: "Available", "Not available", "Not on Magento" or "". */
 /** Magento inventory Qty or API Salable Quantity, never estimated from N41 or order totals. */
+/** Available already includes the Grouped parent; pass this as a preparation fast-path hint. */
+function mgShipmentAvailableSkus(skus = null) {
+  return [...(skus ?? mgIndex?.keys() ?? [])].filter(sku =>
+    mgIndex?.get(sku)?.type === "simple" && !mgDuplicateSkus.has(sku) && mgAvailability(sku).available === true);
+}
+
 function styleMagentoFigure(style, field) {
   const sku = styleMgSku(style);
   if (!sku || mgDuplicateSkus.has(sku)) return null;

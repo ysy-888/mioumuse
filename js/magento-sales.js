@@ -25,7 +25,7 @@ const MG_SALES = {
     body: "mgOrdersBody",
     noun: ["order", "orders"],
     sortable: new Set(["number", "date", "customer", "email", "status", "qty", "total"]),
-    query: { page: 1, pageSize: 50, sort: null, dir: "ASC", search: "", status: null, from: "", flagged: false },
+    query: { page: 1, pageSize: 50, sort: null, dir: "ASC", search: "", status: null, n41Status: null, from: "", flagged: false },
   },
   customers: {
     table: "mgCustomersTable",
@@ -107,7 +107,7 @@ async function loadMgSales(kind) {
   const s = MG_SALES[kind];
   const seq = ++s.seq;
   // A header filter with nothing ticked matches nothing.
-  if (s.query.status?.length === 0 || s.query.groupId?.length === 0 || s.query.activation?.length === 0) {
+  if (s.query.status?.length === 0 || s.query.n41Status?.length === 0 || s.query.groupId?.length === 0 || s.query.activation?.length === 0) {
     s.page = { items: [], total: 0 };
     s.loading = false;
     s.error = "";
@@ -118,10 +118,17 @@ async function loadMgSales(kind) {
   s.error = "";
   renderMgSales(kind);
   try {
-    const page = kind === "orders" && s.query.flagged
+    const page = kind === "orders" && mgOrdersUseN41Query()
+      ? await loadMgN41StatusPage(s.query.page, s.query.pageSize)
+      : kind === "orders" && s.query.flagged
       ? await loadMgFlaggedPage(s.query.page, s.query.pageSize) // js/magento-n41.js
       : await callMagento(kind, mgSalesParams(kind));
     if (seq !== s.seq) return;
+    const lastPage = Math.max(1, Math.ceil(Number(page.total ?? 0) / s.query.pageSize));
+    if (s.query.page > lastPage) {
+      s.query.page = lastPage;
+      return loadMgSales(kind);
+    }
     s.page = page;
   } catch (err) {
     if (seq !== s.seq) return;
@@ -146,13 +153,14 @@ function mgSalesParams(kind, extra = {}) {
 /** The filter options: statuses in use, customer groups and fields. Quietly skipped if not allowed. */
 async function loadMgSalesFacets(kind) {
   if (kind === "orders") {
+    invalidateMgN41OrderIndex();
     const [counts] = await Promise.all([
       callMagento("orderFacets").catch(() => mgOrderStatusCounts),
       refreshMgN41(), // js/magento-n41.js
     ]);
     mgOrderStatusCounts = counts;
     renderMgOrderStatusButtons();
-    if (MG_SALES.orders.query.flagged) await loadMgSales("orders");
+    if (MG_SALES.orders.query.flagged || mgOrdersUseN41Query()) await loadMgSales("orders");
   } else {
     const [groups, fields] = await Promise.all([
       callMagento("customerGroups").catch(() => mgCustomerGroups),
@@ -619,6 +627,7 @@ function fillMgSalesCell(kind, col, row, td) {
 }
 
 function renderMgSalesPager(kind) {
+  if (mgSubview !== kind) return;
   const pager = document.getElementById("mgPager");
   if (!pager) return;
   const s = MG_SALES[kind];
@@ -719,6 +728,99 @@ function syncMgSalesButtons() {
 
 /** { kind: "orders" | "customers", id, data, loading, error, back } */
 let mgSalesPane = null;
+const mgShippingOrders = new Set();
+const mgCancelingOrders = new Set();
+
+function mgOrderUninvoicedQty(item) {
+  const uninvoiced = Number(item.qtyOrdered ?? 0) - Number(item.qtyInvoiced ?? 0) - Number(item.qtyCanceled ?? 0);
+  const unshipped = item.isVirtual ? uninvoiced : Number(item.qtyOrdered ?? 0) - Number(item.qtyShipped ?? 0) - Number(item.qtyCanceled ?? 0) - Number(item.qtyRefunded ?? 0);
+  return Math.max(0, Math.min(uninvoiced, unshipped));
+}
+
+async function cancelMgOrder(order) {
+  const id = String(order.id);
+  if (mgShippingOrders.size || mgCancelingOrders.size || mgCancelAllBusy) return;
+  const items = order.items.filter(i => mgOrderUninvoicedQty(i) > 0);
+  if (!items.length || !confirm([
+    `Cancel remaining uninvoiced quantities on order #${order.number}?`,
+    items.map(i => `${i.sku}: ${mgOrderUninvoicedQty(i)}`).join("\n"),
+    "Magento cancels every remaining cancellable quantity on this order. Invoiced quantities are kept. No shipment is created. This cannot be undone through the app.",
+  ].join("\n\n"))) return;
+  mgCancelingOrders.add(id);
+  syncMgN41FlaggedButton();
+  renderMgSalesPane();
+  try {
+    const response = await callMagento("cancelOrders", { ids: [order.id] });
+    const results = response?.results ?? [];
+    if (!results.length) throw new Error("Magento didn't return a cancellation result. Refresh the order before retrying.");
+    notify({msg:describeMgCancelResults(results),type:results.every(r => r.ok)?"success":"error",category:"orders"});
+    if (mgSalesPane?.kind === "orders" && String(mgSalesPane.id) === id) {
+      const fresh = await callMagento("order", {id});
+      if (mgSalesPane?.kind === "orders" && String(mgSalesPane.id) === id) mgSalesPane.data = fresh;
+    }
+    forgetMgSkuList();
+    loadMgIndex({force:true});
+    loadMgOpenOrders().then(syncMgN41FlaggedButton);
+    if (getCurrentAppView() === "magento" && mgSubview === "orders") {
+      loadMgSales("orders");
+      loadMgSalesFacets("orders");
+    }
+  } catch (err) {
+    notify({msg:`Order #${order.number}: ${err.message || "Couldn't cancel the order."} Refresh before retrying; Magento may have processed the cancellation.`,type:"error",category:"orders"});
+  } finally {
+    mgCancelingOrders.delete(id);
+    syncMgN41FlaggedButton();
+    renderMgSalesPane();
+  }
+}
+
+function mgOrderUnshippedInvoicedQty(item) {
+  if (item.isVirtual || ["virtual", "downloadable"].includes(item.type)) return 0;
+  return Math.max(0, Math.min(
+    Number(item.qtyInvoiced ?? 0) - Number(item.qtyShipped ?? 0) - Number(item.qtyRefunded ?? 0),
+    Number(item.qtyOrdered ?? 0) - Number(item.qtyCanceled ?? 0) - Number(item.qtyShipped ?? 0) - Number(item.qtyRefunded ?? 0),
+  ));
+}
+
+async function shipMgOrder(order) {
+  const id = String(order.id);
+  if (mgShippingOrders.size || mgCancelingOrders.size || mgCancelAllBusy) {
+    notify({msg:"Another shipment action is running. Wait for its completion notification before starting another.",category:"orders"});
+    return;
+  }
+  const items = order.items.filter(i => mgOrderUnshippedInvoicedQty(i) > 0);
+  if (!items.length) return;
+  if (!confirm([
+    `Ship invoiced items on order #${order.number}?`,
+    items.map(i => `${i.sku}: ${mgOrderUnshippedInvoicedQty(i)}`).join("\n"),
+    "Already Available products with enough stock are left unchanged. Products needing preparation use the existing Enable behavior: Simple products Enabled/In Stock with Qty 99; linked Grouped products enabled/marked In Stock only when needed.",
+    "Then create the shipment for invoiced quantities not already shipped. Uninvoiced items are not canceled. Customer emails are off.",
+    "Product changes remain in Magento, including if shipment creation fails. Shipment creation deducts its quantities from stock.",
+  ].join("\n\n"))) return;
+  mgShippingOrders.add(id);
+  syncMgN41FlaggedButton();
+  renderMgSalesPane();
+  notify({msg:`Preparing products and shipping order #${order.number} in the background…`,category:"orders"});
+  try {
+    const result = await callMagento("shipOrder", { id, availableSkus: mgShipmentAvailableSkus(items.map(i => i.sku)) });
+    const changes = result.preparedProducts?.length ? ` Updated products: ${result.preparedProducts.join(", ")}.` : "";
+    notify({msg:result.ok ? result.shipmentId != null ? `Order #${order.number}: shipment ${result.shipmentId} created.${changes}` : `Order #${order.number}: no invoiced quantities remain to ship.${changes}` : `Order #${order.number}: ${result.error}.${changes}`,type:result.ok?"success":"error",category:"orders"});
+    if (mgSalesPane?.kind === "orders" && String(mgSalesPane.id) === id) {
+      const fresh = await callMagento("order", {id});
+      if (mgSalesPane?.kind === "orders" && String(mgSalesPane.id) === id) mgSalesPane.data = fresh;
+    }
+    forgetMgSkuList();
+    loadMgIndex({force:true});
+    loadMgOpenOrders().then(syncMgN41FlaggedButton);
+    if (getCurrentAppView() === "magento" && mgSubview === "orders") loadMgSales("orders");
+  } catch (err) {
+    notify({msg:`Order #${order.number}: ${err.message || "Couldn't create the shipment."} Some product changes may have completed; refresh before retrying.`,type:"error",category:"orders"});
+  } finally {
+    mgShippingOrders.delete(id);
+    syncMgN41FlaggedButton();
+    renderMgSalesPane();
+  }
+}
 
 function isMgSalesPaneOpen() {
   return mgSalesPane !== null;
@@ -856,6 +958,24 @@ function renderMgOrderPane(o, title, subtitle, body) {
   title.appendChild(createMgOrderStatusPill(o.status));
   if (o.firstOrder) title.appendChild(createMgFirstOrderTag());
   subtitle.textContent = formatMgDateTime(o.createdAt, { time: true });
+  const ship = document.createElement("button");
+  ship.type = "button";
+  ship.className = "btn btn-primary";
+  const shipping = mgShippingOrders.has(String(o.id));
+  ship.textContent = shipping ? "Shipping…" : "Ship";
+  const actionBusy = mgShippingOrders.size > 0 || mgCancelingOrders.size > 0 || mgCancelAllBusy;
+  ship.disabled = actionBusy || !["pending", "processing"].includes(o.status) || !o.items.some(i => mgOrderUnshippedInvoicedQty(i) > 0);
+  ship.title = "Ship invoiced quantities not yet shipped. Skip preparation for Available products with enough stock; enable and restock only products needing it. No customer email.";
+  ship.addEventListener("click", () => shipMgOrder(o));
+  document.getElementById("mgSalesPaneHeaderSlot")?.appendChild(ship);
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.className = "btn btn-danger";
+  cancel.textContent = mgCancelingOrders.has(String(o.id)) ? "Canceling…" : "Cancel";
+  cancel.disabled = actionBusy || !["pending", "processing"].includes(o.status) || !o.items.some(i => mgOrderUninvoicedQty(i) > 0);
+  cancel.title = "Cancel remaining uninvoiced quantities on this Magento order. Invoiced quantities are kept.";
+  cancel.addEventListener("click", () => cancelMgOrder(o));
+  document.getElementById("mgSalesPaneHeaderSlot")?.appendChild(cancel);
   const money = v => formatMgMoney(v, o.currency);
 
   // The customer — a link to their pane when they have an account.
@@ -1082,7 +1202,9 @@ async function exportMgSalesCsv(kind) {
   setAppLoading(true, `Exporting ${s.noun[1]} from Magento…`);
   try {
     for (let page = 1; ; page++) {
-      const res = kind === "orders" && s.query.flagged
+      const res = kind === "orders" && mgOrdersUseN41Query()
+        ? await loadMgN41StatusPage(page, 200)
+        : kind === "orders" && s.query.flagged
         ? await loadMgFlaggedPage(page, 200)
         : await callMagento(kind, mgSalesParams(kind, { page, pageSize: 200 }));
       rows.push(...(res?.items ?? []));
@@ -1139,6 +1261,10 @@ function initMagentoSales() {
       .map(([key, count]) => ({ key, label: mgOrderStatusLabel(key), count }))
       .sort((a, b) => b.count - a.count),
     onChange: () => setMgSalesQuery("orders", { status: getColumnFilterSelection("mgOrdersTable", "status") }),
+  });
+  initColumnFilter("mgOrdersTable", "n41", {
+    options: mgN41StatusFilterOptions,
+    onChange: () => setMgSalesQuery("orders", { n41Status: getColumnFilterSelection("mgOrdersTable", "n41") }),
   });
   initColumnFilter("mgCustomersTable", "group", {
     options: () => (mgCustomerGroups ?? []).filter(g => g.count > 0).map(g => ({ key: g.id, label: g.code, count: g.count })),

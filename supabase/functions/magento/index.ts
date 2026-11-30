@@ -33,6 +33,7 @@
  *   openOrders                      every Pending / Processing order, in brief
  *   cancelOrders { ids }            cancel what isn't invoiced on these orders
  *   reconcileClosedOrders { ids }  cancel uninvoiced units, ship invoiced units missing shipments (N41 Closed only)
+ *   shipOrder { id, availableSkus? } ship invoiced/unshipped units; prepare only products needing changes
  *   order      { id }               one order: items, totals, addresses,
  *                                   shipments + tracking, comments
  *   customers  { page, pageSize, sort, dir, search, groupId, from,
@@ -92,7 +93,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
  * copy running in Supabase is older than the app expects. Bump it (and
  * MG_HELPER_VERSION in js/magento.js) whenever this file changes.
  */
-const HELPER_VERSION = "2026-11-24.3";
+const HELPER_VERSION = "2026-11-25.4";
 
 /**
  * Where a request's time went: each Magento call is counted and timed, per
@@ -1100,6 +1101,8 @@ function orderCriteria(p: Record<string, unknown>, page: number, pageSize: numbe
   const sortField = ORDER_SORT[String(p.sort ?? "")];
   const q = criteria(groups, { field: sortField ?? "created_at", dir: sortField ? (p.dir === "DESC" ? "DESC" : "ASC") : "DESC" }, page, pageSize);
   q.set("fields", `items[${fields}],total_count`);
+  q.set("searchCriteria[sortOrders][1][field]", "entity_id");
+  q.set("searchCriteria[sortOrders][1][direction]", sortField && p.dir !== "DESC" ? "ASC" : "DESC");
   return q;
 }
 
@@ -1731,6 +1734,101 @@ async function closedOrderShipmentSource(order: any, items: Array<{ order_item_i
 }
 
 // deno-lint-ignore no-explicit-any
+let shipmentGroupCache: { expires: number; groups: any[] } | null = null;
+
+/** Prepare only products that need changes; ready/Available items bypass parent discovery. */
+// deno-lint-ignore no-explicit-any
+async function prepareOrderShipmentProducts(order: any, items: Array<{ order_item_id: number; qty: number }>, prepared: string[], availableSkus: string[] = []) {
+  const skus = new Set<string>();
+  const required = new Map<string, number>();
+  for (const item of items) {
+    const row = (order.items ?? []).find((r: any) => Number(r.item_id) === item.order_item_id);
+    const child = row?.product_type === "configurable" ? (order.items ?? []).find((r: any) => Number(r.parent_item_id) === item.order_item_id) : null;
+    const sku = String(child?.sku ?? row?.sku ?? "");
+    if (!sku) throw new UserError(`Missing product SKU for order item ${item.order_item_id}.`);
+    skus.add(sku);
+    required.set(sku, (required.get(sku) ?? 0) + item.qty);
+  }
+  // Validate all product types before changing any products.
+  const products = await eachLimited([...skus], 4, async sku => {
+    const product = await getProduct(sku);
+    if (product.type_id !== "simple") throw new UserError(`${sku} isn't a Simple product. Review this shipment in Magento.`);
+    return product;
+  });
+  const bySku = new Map(products.map(p => [String(p.sku), p]));
+  // One source lookup per SKU batch, rather than full update/readback/salable calls per ready item.
+  const sourceItems: any[] = [];
+  for (const batch of skuBatches([...skus])) {
+    const q = criteria([batch.map(sku => ["sku", sku, "eq"] as Filter)], null, 1, 10000);
+    try { sourceItems.push(...((await mg(`/inventory/source-items?${q}`))?.items ?? [])); }
+    catch (err) { if (!(err instanceof UserError && err.status === 404)) throw err; }
+  }
+  const available = new Set(Array.isArray(availableSkus) ? availableSkus.map(String) : []);
+  const checkGroups = new Set<string>();
+  let enabledChild = false;
+  for (const sku of skus) {
+    const product = bySku.get(sku);
+    const sources = sourceItems.filter(r => r.sku === sku);
+    const stock = sources.length === 1 ? { qty: sources[0].quantity, inStock: Number(sources[0].status) === 1 }
+      : sources.length ? null : product?.extension_attributes?.stock_item ? { qty: product.extension_attributes.stock_item.qty, inStock: Boolean(product.extension_attributes.stock_item.is_in_stock) } : null;
+    const ready = Number(product?.status) === 1 && stock?.inStock === true && Number(stock.qty) >= (required.get(sku) ?? 0);
+    if (!ready) {
+      await actions.update({ sku, changes: { status: 1, inStock: true, qty: 99 } });
+      prepared.push(sku);
+      if (Number(product?.status) !== 1) enabledChild = true;
+    }
+    // The app's Available condition already includes its Grouped parent's availability.
+    if (!ready || !available.has(sku)) checkGroups.add(sku);
+  }
+  if (!checkGroups.size) return;
+  // Read live links after enabling children: Magento omits disabled associated items.
+  if (!shipmentGroupCache || shipmentGroupCache.expires < Date.now() || enabledChild) shipmentGroupCache = { expires: Date.now() + 120000, groups: await allProductPages(page => {
+    const q = criteria([[["type_id", "grouped", "eq"]]], null, page, 500);
+    q.set("fields", "items[sku,type_id,product_links[link_type,linked_product_sku]],total_count");
+    return q;
+  }, 500) };
+  const matched = shipmentGroupCache.groups.filter(g => (g.product_links ?? []).some((link: any) => link.link_type === "associated" && checkGroups.has(String(link.linked_product_sku))));
+  const seen = new Set<string>();
+  for (const group of matched) {
+    if (seen.has(String(group.sku))) throw new UserError(`Duplicate Grouped SKU ${group.sku}. Review the product in Magento.`);
+    seen.add(String(group.sku));
+  }
+  for (const sku of seen) {
+    const group = await getProduct(sku);
+    if (group.type_id !== "grouped") throw new UserError(`${sku} is no longer a Grouped product.`);
+    const stock = group.extension_attributes?.stock_item ?? await mg(`/stockItems/${encodeURIComponent(sku)}`);
+    if (Number(group.status) === 1 && Boolean(stock.is_in_stock)) continue;
+    await actions.update({ sku, changes: { status: 1, inStock: true } });
+    prepared.push(sku);
+  }
+}
+
+/** The same preparation and shipment path is used by the pane and N41 bulk action. */
+// deno-lint-ignore no-explicit-any
+async function shipInvoicedOrderItems(id: string, order: any, prepared: string[], availableSkus: string[] = []) {
+  const items = closedOrderQuantities(order).filter(i => i.ship > 0).map(i => ({ order_item_id: i.order_item_id, qty: i.ship }));
+  if (!items.length) return null;
+  if (items.some(i => !Number.isSafeInteger(i.order_item_id) || i.order_item_id <= 0)) throw new Error("Missing Magento order item ID.");
+  await prepareOrderShipmentProducts(order, items, prepared, availableSkus);
+  // Product changes take time: refresh order quantities again before the irreversible shipment call.
+  const fresh = await mg(`/orders/${encodeURIComponent(id)}`);
+  const remaining = new Map(closedOrderQuantities(fresh).map(i => [i.order_item_id, i.ship]));
+  const currentItems = items.map(i => ({ ...i, qty: Math.min(i.qty, remaining.get(i.order_item_id) ?? 0) })).filter(i => i.qty > 0);
+  if (!currentItems.length) return null;
+  const source = await closedOrderShipmentSource(fresh, currentItems);
+  try {
+    return await mg(`/order/${encodeURIComponent(id)}/ship`, {
+      method: "POST",
+      body: JSON.stringify({ items: currentItems, notify: false, appendComment: true,
+        ...(source.sourceCode ? { arguments: { extension_attributes: { source_code: source.sourceCode } } } : {}),
+        comment: { comment: "Invoiced items shipped from the app; product preparation applied only where needed.", is_visible_on_front: 0 } }),
+    });
+  } catch (err) {
+    throw new Error(`${err instanceof Error ? err.message : String(err)} [Source: ${source.sourceCode || "legacy"}. ${source.diagnostic}]`);
+  }
+}
+
+// deno-lint-ignore no-explicit-any
 const actions: Record<string, (p: any) => Promise<unknown>> = {
   async status() {
     // Reading products proves the address and token; that's all the
@@ -1887,6 +1985,34 @@ const actions: Record<string, (p: any) => Promise<unknown>> = {
 
   // ── Orders ──
 
+  /** Compact complete list for N41 header filters; Magento still applies search/status/date/sort. */
+  async orderIndex(params) {
+    const companyIds = await searchCompanyCustomers(String(params.search ?? "").trim());
+    const n41Keys = new Set(listParam(params.n41MatchKeys));
+    const search = String(params.search ?? "").trim().toLowerCase();
+    // With an SO match, merge Magento search results and linked web orders before paging.
+    const indexParams = n41Keys.size ? { ...params, search: "" } : params;
+    const items = [];
+    const seen = new Set<string>();
+    for (let page = 1; page <= 500; page++) {
+      const body = await mg(`/orders?${orderCriteria(indexParams, page, 200, "entity_id,increment_id,status,customer_id,customer_email,customer_firstname,customer_lastname", companyIds)}`);
+      const rows = body?.items ?? [];
+      let added = 0;
+      for (const row of rows) {
+        const id = String(row.entity_id);
+        if (seen.has(id)) continue;
+        seen.add(id); added++;
+        if (n41Keys.size && !n41Keys.has(String(row.increment_id ?? "").replace(/\D/g, "").replace(/^0+/, "")) &&
+          ![row.increment_id,row.customer_email,row.customer_firstname,row.customer_lastname].some(v => String(v ?? "").toLowerCase().includes(search)) &&
+          !companyIds.includes(String(row.customer_id))) continue;
+        items.push({id,number:String(row.increment_id??""),status:String(row.status??"")});
+      }
+      if (!rows.length || seen.size >= Number(body?.total_count ?? 0)) return {items,total:items.length};
+      if (!added) throw new UserError("Magento returned the same order page twice. Refresh and try again.");
+    }
+    throw new UserError("The order list is too large to filter by N41 status in one request. Narrow the date or search filters.");
+  },
+
   async orders(params) {
     const { page, pageSize } = pageParams(params);
     const companyIds = await searchCompanyCustomers(String(params.search ?? "").trim());
@@ -1964,16 +2090,34 @@ const actions: Record<string, (p: any) => Promise<unknown>> = {
     return { results };
   },
 
+  /** Ship-only pane action: never cancels uninvoiced quantities or depends on an N41 status. */
+  async shipOrder({ id, availableSkus }) {
+    if (!/^\d+$/.test(String(id ?? ""))) throw new UserError("Which Magento order?");
+    const preparedProducts: string[] = [];
+    let number = "";
+    try {
+      const order = await mg(`/orders/${encodeURIComponent(id)}`);
+      number = String(order.increment_id ?? "");
+      if (!["pending", "processing"].includes(String(order.status))) throw new UserError(`Order #${number} is ${order.status}; it can't be shipped by this action.`);
+      const shipmentId = await shipInvoicedOrderItems(String(id), order, preparedProducts, availableSkus);
+      const after = await mg(`/orders/${encodeURIComponent(id)}`);
+      return { id, number, shipmentId, status: after.status, preparedProducts, ok: true, skipped: shipmentId == null };
+    } catch (err) {
+      return { id, number, ok: false, preparedProducts, error: err instanceof Error ? err.message : String(err) };
+    }
+  },
+
   /** Reconcile only orders confirmed Closed in the signed-in user's imported N41 report. */
-  async reconcileClosedOrders({ ids, _n41Client }) {
+  async reconcileClosedOrders({ ids, _n41Client, availableSkus }) {
     const list = [...new Set(listParam(ids))];
     if (!list.length || list.length > 20) throw new UserError("Process 1–20 orders at a time.");
-    const results = await eachLimited(list, 2, async id => {
+    const results = await eachLimited(list, 1, async id => {
       const path = `/orders/${encodeURIComponent(id)}`;
       let number = "";
       let status = "";
       let canceled = 0;
       let shipmentId = null;
+      const preparedProducts: string[] = [];
       try {
         let order = await mg(path);
         number = String(order.increment_id ?? "");
@@ -1991,30 +2135,15 @@ const actions: Record<string, (p: any) => Promise<unknown>> = {
           canceled = Math.max(0, (order.items ?? []).filter((i: any) => !i.parent_item_id).reduce((sum: number, i: any) => sum + Number(i.qty_canceled ?? 0), 0) - before);
         }
         // Re-read quantities after cancellation; never ship canceled, refunded or already shipped units.
-        quantities = closedOrderQuantities(order);
-        const items = quantities.filter(i => i.ship > 0).map(i => ({ order_item_id: i.order_item_id, qty: i.ship }));
-        if (items.length) {
-          if (items.some(i => !Number.isSafeInteger(i.order_item_id) || i.order_item_id <= 0)) throw new Error("Missing Magento order item ID.");
-          const source = await closedOrderShipmentSource(order, items);
-          try {
-            shipmentId = await mg(`/order/${encodeURIComponent(id)}/ship`, {
-              method: "POST",
-              body: JSON.stringify({ items, notify: false, appendComment: true,
-                ...(source.sourceCode ? { arguments: { extension_attributes: { source_code: source.sourceCode } } } : {}),
-                comment: { comment: "Shipment recorded from N41 Closed order reconciliation.", is_visible_on_front: 0 } }),
-            });
-          } catch (err) {
-            throw new Error(`${err instanceof Error ? err.message : String(err)} [Source: ${source.sourceCode || "legacy"}. ${source.diagnostic}]`);
-          }
-        }
+        shipmentId = await shipInvoicedOrderItems(String(id), order, preparedProducts, availableSkus);
         order = await mg(path);
         status = String(order.status ?? "");
         const remaining = closedOrderQuantities(order);
         const error = remaining.some(i => i.cancel > 0 || i.ship > 0) ? "Some uninvoiced or unshipped invoiced quantities remain. Review this order." : "";
-        return { id, number, status, ok: !error, canceled, shipmentId, error };
+        return { id, number, status, ok: !error, canceled, shipmentId, preparedProducts, error };
       } catch (err) {
         // Preserve partial successes, so a failed shipment doesn't hide a completed cancellation.
-        return { id, number, status, ok: false, canceled, shipmentId, error: err instanceof Error ? err.message : String(err) };
+        return { id, number, status, ok: false, canceled, shipmentId, preparedProducts, error: err instanceof Error ? err.message : String(err) };
       }
     });
     return { results };
@@ -2063,6 +2192,9 @@ const actions: Record<string, (p: any) => Promise<unknown>> = {
       // Child rows of configurable / bundle items repeat their parent.
       // deno-lint-ignore no-explicit-any
       items: (o.items ?? []).filter((i: any) => !i.parent_item_id).map((i: any) => ({
+        itemId: Number(i.item_id),
+        type: i.product_type ?? "",
+        isVirtual: Boolean(Number(i.is_virtual)) || ["virtual", "downloadable"].includes(i.product_type),
         name: i.name ?? "",
         sku: i.sku ?? "",
         qtyOrdered: Number(i.qty_ordered ?? 0),

@@ -33,6 +33,59 @@ let mgN41Pending = null;
 /** Every Pending / Processing order, in brief; null until read. */
 let mgOpenOrders = null;
 let mgOpenOrdersError = "";
+let mgN41OrderIndexCache = null;
+
+function invalidateMgN41OrderIndex() { mgN41OrderIndexCache = null; }
+
+function mgN41SearchOrderKeys(search) {
+  const needle = String(search ?? "").trim().toLowerCase().replace(/^(?:n41\s*)?(?:so|order)\s*#?\s*/i, "");
+  if (!needle) return [];
+  return [...mgN41].filter(([,entry]) => String(entry.soNo ?? "").toLowerCase().split(/,\s*/).some(no => no.includes(needle))).map(([key])=>key);
+}
+
+function mgOrdersUseN41Query() {
+  const query = MG_SALES.orders.query;
+  return query.n41Status != null || mgN41SearchOrderKeys(query.search).length > 0;
+}
+
+function mgN41StatusFilterKey(number) {
+  return String(mgN41For(number)?.status || "Unknown").trim().toLowerCase() || "unknown";
+}
+
+function mgN41StatusFilterOptions() {
+  const labels = new Map([["open", "Open"], ["hold", "Hold"], ["closed", "Closed"]]);
+  mgN41.forEach(entry => {
+    const label = String(entry.status || "Unknown").trim();
+    if (label.toLowerCase() !== "unknown") labels.set(label.toLowerCase(), label);
+  });
+  return [...labels].map(([key, label]) => ({ key, label })).concat({key:"unknown",label:"No SO Summary / Unknown"});
+}
+
+/** Filter Magento's complete matching order list before slicing; never filter only one page. */
+async function loadMgN41StatusPage(page, pageSize) {
+  const query = { ...MG_SALES.orders.query };
+  const selected = query.n41Status;
+  if (selected?.length === 0) return {items:[],total:0};
+  const params = mgSalesParams("orders");
+  delete params.page; delete params.pageSize; delete params.n41Status; delete params.flagged;
+  params.n41MatchKeys = mgN41SearchOrderKeys(query.search);
+  const key = JSON.stringify(params);
+  if (!mgN41OrderIndexCache || mgN41OrderIndexCache.key !== key || Date.now() - mgN41OrderIndexCache.at > 60000) {
+    const entry = {key,at:Date.now(),promise:null};
+    entry.promise = callMagento("orderIndex", params).catch(err => {
+      if (mgN41OrderIndexCache === entry) mgN41OrderIndexCache = null;
+      throw err;
+    });
+    mgN41OrderIndexCache = entry;
+  }
+  const index = await mgN41OrderIndexCache.promise;
+  const list = index.items.filter(o => (selected == null || selected.includes(mgN41StatusFilterKey(o.number))) && (!query.flagged || isMgOrderFlagged(o)));
+  const numbers = list.slice((page - 1) * pageSize, page * pageSize).map(o => o.number);
+  if (!numbers.length) return {items:[],total:list.length};
+  const result = await callMagento("orders", {numbers,page:1,pageSize:numbers.length});
+  const rank = new Map(numbers.map((n,i)=>[n,i]));
+  return {...result,items:[...(result.items??[])].sort((a,b)=>rank.get(a.number)-rank.get(b.number)),total:list.length};
+}
 /** Ticked orders, across pages: id → { id, number, status }. */
 let mgOrderSelected = new Map();
 let mgCancelAllBusy = false;
@@ -110,7 +163,7 @@ function mgFlaggedOrders() {
     if (!isMgOrderFlagged(o)) return false;
     if (q.status && !q.status.includes(o.status)) return false;
     if (q.from && o.createdAt < `${q.from} 00:00:00`) return false;
-    return !search || [o.number, o.customerName, o.email].some(v => v.toLowerCase().includes(search));
+    return !search || [o.number, o.customerName, o.email, mgN41For(o.number)?.soNo ?? ""].some(v => String(v ?? "").toLowerCase().includes(search)) || mgN41SearchOrderKeys(search).includes(mgOrderKey(o.number));
   });
   const field = { number: "number", date: "createdAt", customer: "customerName", email: "email", status: "status", qty: "qty", total: "total" }[q.sort] ?? "createdAt";
   const dir = q.sort && q.dir === "ASC" ? 1 : -1;
@@ -209,7 +262,7 @@ function syncMgN41FlaggedButton() {
   const cancelAll = document.getElementById("mgCancelAllN41ClosedBtn");
   if (cancelAll) {
     cancelAll.hidden = !show;
-    cancelAll.disabled = mgCancelAllBusy || !n;
+    cancelAll.disabled = mgCancelAllBusy || mgShippingOrders.size > 0 || mgCancelingOrders.size > 0 || !n;
     cancelAll.textContent = n === undefined ? "Cancel & ship Closed on N41" : `Cancel & ship Closed on N41 (${n.toLocaleString()})`;
     if (mgReconcileProgress) cancelAll.textContent = mgReconcileProgress;
     cancelAll.title = "Across all pages: cancel uninvoiced quantities and record shipments for invoiced quantities not yet shipped in Magento. No customer emails. Uses the imported N41 status, including consolidated orders.";
@@ -251,7 +304,7 @@ async function cancelMgSelectedOrders() {
 
 /** All flagged orders across pages, refreshed before asking for confirmation. */
 async function cancelMgAllN41ClosedOrders() {
-  if (mgCancelAllBusy) return;
+  if (mgCancelAllBusy || mgShippingOrders.size > 0 || mgCancelingOrders.size > 0) return;
   mgCancelAllBusy = true;
   syncMgN41FlaggedButton();
   try {
@@ -294,16 +347,18 @@ async function reconcileMgClosedOrders(orders) {
     `Cancel uninvoiced items and record missing shipments on ${orders.length.toLocaleString()} Magento orders marked Closed in the imported N41 report?`,
     "This includes all pages, regardless of the current search or filters.",
     "Only invoiced, unshipped quantities will be shipped. Customer shipment emails are off. Magento inventory will be adjusted by shipment creation.",
+    "Already Available products with enough stock are left unchanged. Only products needing preparation are enabled/restocked (Simple Qty 99), and linked Grouped products are updated only when needed. Product changes remain if shipment creation fails.",
     "The imported status is used, including orders closed through consolidation. This cannot be undone through the app.",
   ].join("\n\n"))) return;
   const results = [];
   let stopped = "";
   mgReconcileProgress = `Processing 0 / ${orders.length.toLocaleString()}`;
+  const availableSkus = mgShipmentAvailableSkus();
   syncMgN41FlaggedButton();
   notify({ msg: `Processing ${orders.length.toLocaleString()} N41-closed orders in the background. You can use other app pages; keep this browser tab open. You'll be notified when finished.`, category: "orders" });
   try {
-    for (let i = 0; i < orders.length; i += 5) {
-      const res = await callMagento("reconcileClosedOrders", { ids: orders.slice(i, i + 5).map(o => o.id) });
+    for (let i = 0; i < orders.length; i += 1) {
+      const res = await callMagento("reconcileClosedOrders", { ids: orders.slice(i, i + 1).map(o => o.id), availableSkus });
       results.push(...(res?.results ?? []));
       mgReconcileProgress = `Processing ${results.length.toLocaleString()} / ${orders.length.toLocaleString()}`;
       syncMgN41FlaggedButton();

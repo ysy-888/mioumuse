@@ -752,7 +752,24 @@ Keep the browser tab open until completion; closing or refreshing it interrupts
 the client-side batch loop. Shipment requests include the single inventory
 source assigned to all shipped SKUs. Multiple possible sources require manual
 selection in Magento. A shipment failure includes source quantities/statuses
-for diagnosis; inventory is never raised or forced In Stock to make it pass.
+for diagnosis. Before any shipment, the app uses the existing Enable behavior
+on only the Simple SKUs needing changes: Enabled, In Stock, Qty 99. A Simple
+already Available in the app (which includes its Grouped parent's condition)
+and verified enabled/In Stock with sufficient source quantity skips preparation
+entirely, including parent discovery. Ready stock is never reset to 99. Other
+items check linked Grouped parents and update only parents needing changes
+(without changing Grouped Qty). Parent links are briefly cached; enabling a
+previously disabled child refreshes them. Simple product reads run concurrently
+and source quantities are read in SKU batches. The app refreshes order quantities and creates
+the shipment. Product changes remain even when a later step fails.
+
+The Magento order detail pane has a **Ship** button using this same preparation
+and shipping flow, with a confirmation listing the eligible items and product
+changes. It ships invoiced-but-unshipped physical quantities only, excludes
+refunded quantities, never cancels uninvoiced items, and does not require an
+N41 header status. The bulk action still requires Closed SO Summary headers.
+Customer shipment emails remain off. Product preparation and shipment tests
+use mocks; no live orders are changed by test runs.
 
 Validate this flow without touching live orders with
 `node scripts/test-magento-reconcile.cjs` (Node 22.13+).
