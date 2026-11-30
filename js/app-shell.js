@@ -352,8 +352,8 @@ function syncHeaderMenu() {
     if (label) sampleFolder.querySelector("span").textContent = label;
     sampleUnlink.hidden = !canUnlink;
   }
-  // Sign Out's divider only when something sits above it.
-  document.getElementById("headerMenuSignOut")?.classList.toggle("header-menu-item-separator", items.some(item => !item.hidden));
+  // The account items (Google, Sign Out): a divider above them only when a page item sits above.
+  document.getElementById("headerMenuGoogle")?.classList.toggle("header-menu-item-separator", items.some(item => !item.hidden));
 }
 
 function initHeaderMenu() {

@@ -7,6 +7,12 @@ async function check(fail) {
   const ctx = {
     confirm: () => true,
     notify: n => notifications.push(n),
+    getBackgroundTask:()=>null,
+    startBackgroundTask:options=>{
+      const entry={msg:options.title+' in the background',category:options.category,status:'running'};
+      notifications.push(entry);
+      return {update:()=>{},finish:result=>Object.assign(entry,result,{status:result.type==='error'?'failed':'complete'})};
+    },
     syncMgN41FlaggedButton: () => {},
     setAppLoading: () => { throw new Error("Background processing must never show the blocking overlay"); },
     callMagento: async (action, params) => { requests.push({action, params}); await pending; if(fail) throw new Error('Network failed'); return {results: params.ids.map(id => ({id,ok:true}))}; },
@@ -20,7 +26,7 @@ async function check(fail) {
   vm.runInContext("let mgReconcileProgress=''; const mgOrderSelected=new Map();", ctx);
   vm.runInContext(source.match(/async function reconcileMgClosedOrders\([\s\S]*?\n\}/)[0], ctx);
   const work = ctx.reconcileMgClosedOrders(Array.from({length:7},(_,i)=>({id:i})));
-  assert.equal(notifications.length,1); assert.match(notifications[0].msg,/background/);
+  assert.equal(notifications.length,1); assert.equal(notifications[0].status,"running"); assert.match(notifications[0].msg,/background/);
   assert.equal(vm.runInContext('mgReconcileProgress',ctx),'Processing 0 / 7');
   release(); await work;
   assert.equal(requests.length,fail?1:7);

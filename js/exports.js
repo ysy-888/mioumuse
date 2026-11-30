@@ -1080,7 +1080,8 @@ function styleMasterPdfColumns(rows, thumbs = []) {
     const label = (th.querySelector(".th-label") ?? th).textContent.trim();
     if (col === "image") return [{ label: label || "Photo", weight: 1.4, cell: s => ({ className: "photo", html: photoByRow.get(s) ? `<img src="${escapeReportHtml(photoByRow.get(s))}" alt="">` : '<div class="none"></div>' }) }];
     if (col === "shoot") return [{ label, weight: 1.6, cell: s => ({ text: shootStatusText(s.styleNo, s.color) }) }];
-    if (col === "magento") return [{ label, weight: 1.7, cell: s => ({ html: createStyleMgStatusCell(s).outerHTML }) }];
+    if (col === "magento") return [{ label, weight: 1.3, className: "magento-status", cell: s => ({ className: "magento-status", html: createStyleMgStatusCell(s).outerHTML }) }];
+    if (col === "status") return [{ label, weight: 1.4, cell: s => ({ text: s.status, className: "n41-status" }) }];
     if (col === "available") return [{ label, weight: 1.5, cell: s => ({ html: `<span class="avail-stack">${formatAvailableMonth(s.availableDate) ? `<span class="available-pill${s.availMismatch ? " is-mismatch" : ""}">${escapeReportHtml(formatAvailableMonth(s.availableDate))}</span>` : escapeReportHtml(EMPTY_DISPLAY)}${ihdSortValue(s) ? `<span class="ihd-under">${formatReportDate(ihdSortValue(s))}</span>` : ""}</span>` }) }];
     const column = STYLE_COLUMNS[col];
     if (!column) return [];
@@ -1135,12 +1136,14 @@ async function exportStylesPdf() {
         th.numeric, td.numeric { text-align: center; font-variant-numeric: tabular-nums; }
         td.numeric { white-space: nowrap; overflow-wrap: normal; }
         td.notes-cell { white-space: pre-wrap; }
+        td.n41-status { white-space: nowrap; overflow-wrap: normal; }
         td.photo { width: auto; padding: 3px; }
-        td.photo img, td.photo .none { width: 100%; max-width: 46px; height: 46px; object-fit: contain; }
+        td.photo img, td.photo .none { width: 100%; max-width: none; height: auto; aspect-ratio: 4 / 3; object-fit: cover; object-position: center; }
         .meta { display: flex; flex-wrap: wrap; gap: 6px 16px; }
         .meta div { max-width: 100%; overflow-wrap: anywhere; }
         .meta span { font-size: 9px; }
-        .mg-avail-pill { display: inline-block; padding: 1px 3px; border-radius: 5px; font-size: inherit; }
+        th.magento-status { font-size: ${columns.length > 14 ? 6 : 8}px; overflow-wrap: normal; }
+        .mg-avail-pill { display: inline-block; padding: 1px 2px; border-radius: 5px; font-size: ${columns.length > 14 ? 6 : 8}px; overflow-wrap: normal; word-break: normal; }
         .mg-avail-pill.is-yes { background: #dff3e6; color: #13703a; }
         .mg-avail-pill.is-no { background: #eef0f3; color: #6b7280; }
         .mg-avail-pill.is-ats-mismatch { background: #fee2e2; color: #b91c1c; }

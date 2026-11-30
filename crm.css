@@ -8647,6 +8647,10 @@ body:has(#stylePane:not([hidden])) #posTableWrap > .table-scroll-y { margin-righ
 .shoot-head-arrow { font-size: 8px; color: #6f93c9; }
 /* The Style # sits in from the photo, with room for a set's [ bracket. */
 .shoot-style-head .shoot-head-style { padding-left: 18px; }
+/* Style, Sample and Type sort too: the Style # button keeps its place in from the photo, Sample stays centred. */
+.shoot-style-head .shoot-head-sort.shoot-head-style { padding-left: 5px; margin-left: 13px; justify-self: start; }
+.shoot-style-head .shoot-head-sort.shoot-head-sample { justify-self: center; }
+.shoot-style-head .shoot-head-sort { justify-self: start; }
 .shoot-col-center { text-align: center; justify-self: center; }
 
 .shoot-style-row {
@@ -9094,9 +9098,12 @@ tr:hover .shoot-picker.is-unpicked,
   white-space: nowrap;
 }
 
-/* Name cell: the name, and a Grouped item's simple-item count beside it. */
-.mg-name-cell { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.mg-name-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Product names get a full row; flags/counts wrap beneath them. */
+.mg-name-cell { display: flex; flex-direction: column; align-items: stretch; gap: 4px; min-width: 0; }
+.mg-name-heading { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.mg-name-text { flex: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.mg-name-pills { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.mg-name-cell.has-group-branch .mg-name-pills { padding-left: 24px; }
 .mg-child-count {
   flex-shrink: 0;
   padding: 1px 7px;
@@ -10146,15 +10153,6 @@ td > .style-shoot-cell > .shoot-status { grid-column: 2; justify-self: start; }
 .n41-import-box-clear[hidden] { display: none; }
 .n41-import-note { margin: 12px 0 0; }
 
-.production-import-card { width: min(980px, calc(100vw - 32px)); max-height: calc(100vh - 32px); }
-.production-import-card .modal-body { flex: 1 1 auto; }
-.production-import-summary { font-size: 13px; margin: 0 0 12px; }
-.production-import-section { margin-bottom: 16px; }
-.production-import-section h4 { font-size: 13px; font-weight: 600; margin: 0 0 6px; }
-.production-import-section > summary { font-size: 13px; font-weight: 600; cursor: pointer; margin-bottom: 6px; }
-.production-import-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
-.production-import-table th { text-align: left; font-weight: 600; color: var(--text-muted); border-bottom: 1px solid var(--border); padding: 4px 8px; }
-.production-import-table td { border-bottom: 1px solid var(--border); padding: 4px 8px; text-align: left; }
 
 /* Styles table: COMPANY styles — no photoshoot. */
 .style-no-shoot {
@@ -12156,6 +12154,7 @@ a.email-product-url:hover { color: var(--text); text-decoration: underline; }
    or — once it's there — the choice between Photoshoot and CG. */
 .styles-table .col-shoot { width: 300px; min-width: 280px; }
 .need-table .col-shoot { width: 300px; }
+.need-table .col-sample { width: 120px; min-width: 110px; }
 .need-table .col-type { width: 128px; min-width: 126px; }
 /* Buttons on the left, the scheduled / shot date after them. */
 td > .style-shoot-cell {
@@ -13250,6 +13249,14 @@ body.is-po-detail-open .toolbar { display: none !important; }
 .mg-cat-product-table { border-collapse: separate; border-spacing: 0; }
 .mg-cat-product-table thead th { position: sticky; top: 0; z-index: 3; background: var(--header-bg); }
 .mg-cat-detail .mg-cat-muted, .mg-cat-detail .mg-cat-error, .mg-cat-detail .mg-cat-more { flex: 0 0 auto; }
+/* "All 100 on this page are selected. Select all 1,234 products" — above the table. */
+.mg-cat-select-all-note {
+  position: sticky; left: 0;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px;
+  padding: 7px 12px; font-size: 13px; color: var(--text);
+  background: #ecfeff; border-bottom: 1px solid var(--border);
+}
+.mg-cat-pick-count { font-size: 13px; font-weight: 600; color: var(--text); white-space: nowrap; }
 @media (max-width: 900px) {
   .mg-cat-layout { overflow: hidden; }
   .po-layout > .table-scroll-y.mg-cat-list { max-height: 25vh; }
@@ -13264,3 +13271,10 @@ body.is-po-detail-open .toolbar { display: none !important; }
 
 .mg-cat-product-table th[data-col="status"], .mg-cat-product-table td[data-col="status"] { min-width: 118px; }
 .mg-cat-product-table th[data-col="available"], .mg-cat-product-table td[data-col="available"] { min-width: 120px; }
+
+.notif-task-status { display: flex; align-items: center; gap: 7px; margin-top: 6px; font-size: 11px; color: var(--text-muted); }
+.notif-task-spinner { display: inline-block; width: 12px; height: 12px; border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: notif-task-spin 1s linear infinite; }
+.notif-task-progress { width: 90px; height: 6px; accent-color: var(--accent); }
+#notifBtn.has-running-tasks { color: var(--accent); }
+@keyframes notif-task-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .notif-task-spinner { animation: none; } }

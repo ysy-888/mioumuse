@@ -86,6 +86,7 @@ function syncMailchimp() {
 }
 
 async function runMailchimpSync() {
+  const task = startBackgroundTask({ key: "mailchimp-sync", title: "Syncing Mailchimp campaigns", category: "tasks", toast: false });
   try {
     const status = await callMailchimp("status");
     mcConnected = true;
@@ -94,11 +95,13 @@ async function runMailchimpSync() {
   } catch (err) {
     mcConnected = false;
     mcError = err.message;
+    task?.finish({ msg: `Mailchimp sync failed: ${mcError}`, type: "error" });
     refreshTaskViews();
     return;
   }
 
   const ids = [...new Set([...getAllTaskLinks().values()].map(l => l.campaignId))];
+  task?.update({ total: ids.length, msg: `Syncing ${ids.length} linked Mailchimp campaigns` });
   if (ids.length) {
     try {
       const found = await callMailchimp("get", { ids });
@@ -109,7 +112,13 @@ async function runMailchimpSync() {
   }
   mcLastSync = Date.now();
 
-  const ticked = await autoCompleteSentTasks();
+  let ticked = 0;
+  try {
+    ticked = await autoCompleteSentTasks();
+    task?.finish({ msg: mcError ? `Mailchimp sync incomplete: ${mcError}` : `Mailchimp sync complete: ${ids.length} campaigns checked; ${ticked} emails marked done`, type: mcError ? "error" : "success" });
+  } catch (err) {
+    task?.finish({ msg: `Mailchimp sync failed: ${err.message}`, type: "error" });
+  }
   refreshTaskViews();
   if (ticked > 0) {
     showIndicator(ticked === 1

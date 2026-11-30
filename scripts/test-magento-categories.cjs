@@ -6,7 +6,7 @@ const state = source.slice(source.indexOf('let mgCatProductSearch ='), source.in
 const calls = [];
 const filters = new Map();
 const ctx = {
-  getTableView:()=>null,
+  getTableView:()=>null, readTablePageSize:()=>100,
   mgAvailability:sku=>({available:sku === "YES" ? true : sku === "NO" ? false : null}),
   MG_N41_QTY:{n41Inv:"invQty",n41Oh:"oh",n41Wip:"wip",n41Oo:"oo",n41Ats:"ats"},
   numOrNull:v=>v == null ? null : Number(v), mgProductStyles:p=>p.n41 ? [p.n41] : [],
@@ -17,7 +17,11 @@ const ctx = {
   mgCatSelectedId:'5', mgCategoryById:new Map([['5',{name:'Tops',productCount:3}]]),
   mgCatPicked:new Set(['MM1','MM1-BLUE']), mgRequireUniqueSku:()=>true,
   mgIndex:new Map([['MM1',{categoryIds:['5','6']}],['MM1-BLUE',{categoryIds:['5']}]]),
-  confirm:()=>true, setAppLoading:()=>{},
+  confirm:()=>true, setAppLoading:()=>{throw new Error('Must not block the app');},
+  getBackgroundTask:()=>null,
+  startBackgroundTask:()=>({update:()=>{},finish:()=>{}}),
+  mgCatDetail:null,mgCatStyles:null,mgSubview:'categories',
+  getCurrentAppView:()=> 'styles',renderMgCategoryDetail:()=>{},
   callMagento:async (action,args)=>{calls.push({action,args});return {results:args.skus.map(sku=>({sku,ok:sku==='MM1'}))};},
   loadMgCategoryDetail:async()=>{},renderMgCategoriesTable:()=>{},showIndicator:()=>{},
 };

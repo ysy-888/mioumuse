@@ -67,7 +67,8 @@ reference in index.html so the URLs change on every deploy.
 | `js/style-pane.js` | The style pane — a style's details, POs and photos, opened from Styles, Need to Shoot and POs |
 | `js/photoshoots.js` | The Photoshoots and Need to Shoot pages — the shoots list, the Need to Shoot list, the shoot side pane, shoot status badges |
 | `js/complete.js` | The Complete page — the history of styles shot (photoshoot) or made in CG, filtered by how |
-| `js/production-import.js` | Import Production Sheet — reads the production .xlsx and sets the sample status of each Style # + Color with a TOP date to TOP |
+| `js/production-sync.js` | Reads the Google production sheet by itself and sets each colour's PP and TOP samples (and so its sample status) |
+| `js/google.js` | Connect Google (header menu) and reading Google Sheets through the `google-oauth` function |
 | `js/ats-import.js` | The ATS report (from Import N41 Data) — N41's ATS report → each Style # + Color's OH / WIP / OO / ATS / Inv Qty |
 | `js/purchase-orders.js` | The POs page — importing N41's PO export, New / Recut / New Color, the month list (counts of styles without photos, auto-archiving), a box per PO by ETA month with each colour and its shoot buttons |
 | `js/po-detail.js` | The PO detail page (whole window) — a PO's colours with their samples (Show, PP1–PP3, TOP), and fit comments by round (PP 1… TOP 1…) with pictures |
@@ -893,6 +894,39 @@ supabase functions deploy mailchimp --project-ref anzrcautqhbxdyobdyxp --use-api
 
 Links live in the `task_links` table (see `supabase-schema.sql`).
 
+## Google Sheets
+
+The app reads Google Sheets (read-only) as one connected Google account —
+view access to a sheet is enough. Header menu → **Connect Google** signs in
+once for the whole team; the item then reads **Disconnect Google**.
+
+The app never holds the Google token. The `google-oauth` Edge Function keeps
+it in `google_connections` (row level security, no policies — only the
+function can read it) and answers signed-in team members:
+`readGoogleSheet(link)` (js/google.js) gives the tab the link names, as rows
+of cells. Secrets: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` (an OAuth
+"Web application" client in Google Cloud, with the Sheets API on, the
+`spreadsheets.readonly` scope, the app published "In production", and
+`https://anzrcautqhbxdyobdyxp.supabase.co/functions/v1/google-oauth` as its
+redirect URI). Google's sign-in comes back to the function with no Supabase
+session, so it deploys without the JWT check (POSTs check it themselves):
+
+```bash
+supabase functions deploy google-oauth --no-verify-jwt --project-ref anzrcautqhbxdyobdyxp --use-api
+```
+
+**The production sheet syncs itself.** With Google connected, the app reads
+the production sheet (`PRODUCTION_SHEET_URL`, js/config.js) when it loads and every 15 minutes while it's open and in view
+(js/production-sync.js). Only the month tabs are read, not the "… COMPANY"
+ones. For each colour on the sheet it sets PP1–PP3 and TOP from the dates in
+the PP and TOP columns — the sheet overrides hand ticks — and the sample
+status follows. Colours not on the sheet are left alone. Each colour that changes
+goes to the bell under **Samples** ("J8042 GREY: PP1–PP2 in (was PP1), TOP
+in · status TOP (was PP)"; more than 15 in one go as one summary). The header menu's
+**Sync Production Sheet** (Styles, POs, Need to Shoot) runs it now. A problem
+reading the sheet is posted once, not every run. Notifications are kept per
+browser, so they show in the browser whose tab made the change.
+
 ## Styles database
 
 The **Styles** tab holds every Style # + Color from N41's Style Master.
@@ -1004,21 +1038,10 @@ The table filters from its **Category**, **Season**, **N41 Status** and
 **No photos** button (crossed-out picture) shows only colours with no photos
 that aren't COMPANY, CANCEL or INACTIVE; it needs the image folder linked.
 
-**TOP** comes from the production sheet: menu ⋮ → **Import Production
-Sheet** (Styles or POs) and pick the .xlsx. Every tab is read; columns are
-found by their headings (STYLE #, PO#, COLOR, TOP 1 … IN DATE — H, I, J and
-Z if not), merged cells are filled in from their top cell, a colour's code
-after a line break ("COCOA BEAN
-#CA049") is dropped, and blank rows are
-skipped. A date in the TOP column marks that Style # + Color as TOP; a blank
-changes nothing, so TOP is never taken away. Rows match by Style # (with or
-without a trailing ST) and colour, compared on letters and digits only; when
-the colour doesn't match, the PO # is looked up in the N41 POs for that
-style's colour. The window lists what will be marked, dated rows that match
-no style, and TOP cells that aren't dates, and saves only on confirm
-(`top_date` / `top_po` — run the styles SQL in `supabase-schema.sql`; the
-latest date wins), ticks that colour's **TOP** sample and sets its sample
-status to **TOP**.
+**PP and TOP** come from the Google production sheet, synced by itself
+(see **Google Sheets** above): a date in a colour's PP1–PP4 columns ticks
+PP1–PP3 (PP4 counts as PP3), a date in any TOP column ticks TOP, and the sheet
+overrides ticks made by hand. **SHOW** stays N41's (Import N41 Data).
 
 **Samples** — which samples a colour has, on one line under the style pane's
 **Samples** key (above PO) and on a PO's detail page:
@@ -1030,19 +1053,14 @@ status to **TOP**.
 
 **Sample status** — the sample taken to the shoot: TOP, SHOW or PP
 (`sample_status`, blank for none) — is picked from a dropdown on Need to Shoot
-(after the shoot buttons), in a shoot's style list (its Sample column), in the
-style pane beside its photoshoot (under Photos); it saves as soon as it's
-picked. Only samples the colour has can be picked (the others are greyed
-out), and clearing the sample that's picked clears the status. The import
-above only ever sets TOP, and only for a newer TOP date, so a status picked by
-hand stays through a re-import of the same sheet. Elsewhere (Styles, POs) it
+(its Sample Status column, which sorts and filters), in a shoot's style list
+(its Sample column), in the style pane beside its photoshoot (under Photos);
+It's always the best sample the colour has — TOP, then SHOW, then PP — and
+blank only when it has none, so the dropdown's only choice is that one (the
+others are greyed out). Ticking or clearing a sample moves it with them. Elsewhere (Styles, POs) it
 shows as a plain read-only pill.
 
-The status is **flagged** — the dropdown or pill turns red with a ⚑ — when a
-better sample is in (best first: **TOP**, then **SHOW**, then **PP**; e.g. PP
-picked but there's a Show sample), or when the picked sample isn't there (SHOW
-picked but Show is blank in N41). A TOP pill shows the TOP date and PO on
-hover.
+A TOP pill shows the TOP 1 date and PO on hover.
 
 Banner Style # fields look styles up as you type: suggestions, the style's
 colours, and its description and status under the row and in the banner pane.
@@ -1372,7 +1390,10 @@ Click the **Available** heading to sort the shoot by Available month, then
 IHD (soonest first; click again for latest first), as Need to Shoot sorts.
 Groups stay whole — each goes by its soonest Available and IHD, and its
 colours are sorted the same way inside it. No Available goes last; in a
-month, no IHD goes below the dated ones. The sort is the shoot's new order (saved, and
+month, no IHD goes below the dated ones. The **Style**, **Sample** and
+**Type** headings sort the same way (click again for the other way round):
+Style # then colour (A–Z); TOP, SHOW, PP, then none; New Style, New Color,
+Recut, Reshoot, then none — a group by its best, ties by Style #. The sort is the shoot's new order (saved, and
 followed by the CSV and PDF); a ▲ / ▼ by the heading shows while the shoot is
 in that order, and goes once you move something by hand. Clicking a style's row opens its
 style pane on the right (the shoot moves over to make room, dropping
@@ -1460,7 +1481,7 @@ A set's pieces are still pulled together after that.
   - Campaigns, Trade Shows: **Export CSV**, that page's records and tasks.
   - Platforms: **Export PDF**.
   - Need to Shoot: **Export CSV** and **Export PDF**, the list.
-  - POs: **Import N41 Data**, **Import Production Sheet** and **Export PDF**.
+  - POs: **Import N41 Data**, **Sync Production Sheet** and **Export PDF**.
   - Styles, POs and Magento → Products: **Import N41 Data** (Style Master,
     PO detail, ATS report). The ATS report (.xls):
     F style + G color find the Style # + Color; K onhand, L wip, M onorder,
@@ -1472,7 +1493,7 @@ A set's pieces are still pulled together after that.
     and Pre-Order Date sort and filter in the app, from the catalog index
     (Pre-Order Date needs the magento function redeployed); sorted by one of
     them, items aren't pulled under their groups, and blanks go last.
-  - Styles: **Import N41 Data**, **Import Production Sheet**, **Export CSV** (the filtered styles), **Update
+  - Styles: **Import N41 Data**, **Sync Production Sheet**, **Export CSV** (the filtered styles), **Update
     History**, and the image folder's Link / Reconnect / Rescan and Unlink.
   - Magento → Products, Orders, Customers: **Export CSV**. Products: every
     product matching the filters, search and sort (all pages, fetched from

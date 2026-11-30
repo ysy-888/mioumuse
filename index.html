@@ -8,7 +8,7 @@
 <link rel="apple-touch-icon" href="favicon.png?v=2" />
 <!-- CodeMirror's own styles (before crm.css, which recolours it); its scripts load when Edit HTML is first opened (js/email.js). -->
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css" />
-<link rel="stylesheet" href="crm.css?v=20261130-1941" />
+<link rel="stylesheet" href="crm.css?v=20261130-2230" />
 </head>
 <body>
 
@@ -166,9 +166,10 @@
           <svg class="header-menu-item-icon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M17 8l-5-5-5 5"/><path d="M12 3v12"/></svg>
           <span>Import N41 Data</span>
         </button>
-        <button type="button" class="header-menu-item" id="headerMenuImportProduction" role="menuitem" data-pages="styles pos">
-          <svg class="header-menu-item-icon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M17 8l-5-5-5 5"/><path d="M12 3v12"/></svg>
-          <span>Import Production Sheet</span>
+        <!-- Reads the Google production sheet now, instead of waiting for the next run (js/production-sync.js). -->
+        <button type="button" class="header-menu-item" id="headerMenuSyncProduction" role="menuitem" data-pages="styles pos needToShoot">
+          <svg class="header-menu-item-icon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 0 1-15.5 6.2L3 16"/><path d="M3 12a9 9 0 0 1 15.5-6.2L21 8"/><path d="M21 3v5h-5M3 21v-5h5"/></svg>
+          <span>Sync Production Sheet</span>
         </button>
         <button type="button" class="header-menu-item" id="headerMenuImportGroups" role="menuitem" data-pages="magento:products">
           <svg class="header-menu-item-icon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M17 8l-5-5-5 5"/><path d="M12 3v12"/></svg>
@@ -212,7 +213,12 @@
           <svg class="header-menu-item-icon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9M15 21V9"/></svg>
           <span>Table View</span>
         </button>
-        <button type="button" class="header-menu-item header-menu-item-separator" id="headerMenuSignOut" role="menuitem">
+        <!-- Label follows the connection: Connect / Disconnect Google (js/google.js). -->
+        <button type="button" class="header-menu-item header-menu-item-separator" id="headerMenuGoogle" role="menuitem">
+          <svg class="header-menu-item-icon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M4 9h16M4 15h16M10 9v12"/></svg>
+          <span>Connect Google</span>
+        </button>
+        <button type="button" class="header-menu-item" id="headerMenuSignOut" role="menuitem">
           <svg class="header-menu-item-icon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/></svg>
           <span>Sign Out</span>
         </button>
@@ -879,6 +885,7 @@
         <col class="col-type" />
         <col class="col-available" />
         <col class="col-shoot" />
+        <col class="col-sample" />
         <col class="col-notes" />
         <col class="col-category" />
         <col class="col-season" />
@@ -896,6 +903,7 @@
           <th data-col="available" title="N41 available date">Available</th>
           <!-- The same columns, in the same order, as the PDF report; the rest after. -->
           <th data-col="shoot" title="Photoshoot (into the next studio shoot) or CG">Shoot</th>
+          <th data-col="sample" title="The sample taken to the shoot: TOP / SHOW / PP">Sample Status</th>
           <th data-col="notes">Notes</th>
           <th data-col="category">Category</th>
           <th data-col="season">Season</th>
@@ -904,7 +912,7 @@
         </tr>
       </thead>
       <tbody id="needTableBody">
-        <tr class="state-row"><td colspan="13">Loading…</td></tr>
+        <tr class="state-row"><td colspan="14">Loading…</td></tr>
       </tbody>
     </table>
     </div>
@@ -2368,35 +2376,6 @@
   </div>
 </div>
 
-<!-- ── Styles: production sheet → TOP (js/production-import.js) ── -->
-<div id="productionImportOverlay" class="modal-backdrop">
-  <div class="modal-card production-import-card" role="dialog" aria-modal="true" aria-labelledby="productionImportTitle">
-    <div class="modal-header">
-      <div class="style-import-head">
-        <h3 id="productionImportTitle">Import Production Sheet</h3>
-        <span class="style-import-head-file" id="productionImportFileName"></span>
-      </div>
-      <button type="button" class="btn-close" id="productionImportCloseBtn" aria-label="Close">✕</button>
-    </div>
-    <div class="modal-body production-import-body">
-      <div class="style-import-pick" id="productionImportPick">
-        <span>Drop the production sheet (.xlsx) here, or</span>
-        <label class="btn btn-primary style-import-choose">
-          <input type="file" id="productionImportFile" accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" hidden />
-          Choose file
-        </label>
-        <span class="form-hint">Every tab is read. Columns are found by their headings — STYLE #, PO#, COLOR and TOP 1 … IN DATE (H, I, J and Z if not). A date in the TOP column marks that Style # + Color as TOP; a blank changes nothing. Nothing is saved until you confirm.</span>
-      </div>
-      <div id="productionImportPreview"></div>
-    </div>
-    <div class="modal-footer">
-      <span class="modal-footer-message" id="productionImportMessage"></span>
-      <button type="button" class="btn" id="productionImportCancelBtn">Cancel</button>
-      <button type="button" class="btn btn-primary" id="productionImportConfirmBtn" disabled>Save</button>
-    </div>
-  </div>
-</div>
-
 <!-- ── Styles: past imports (header menu → Update history) ──── -->
 <div id="styleHistoryOverlay" class="modal-backdrop">
   <div class="modal-card company-form-card style-import-card" role="dialog" aria-modal="true" aria-labelledby="styleHistoryTitle">
@@ -2517,61 +2496,62 @@
   </div>
 </div>
 
-<script src="js/config.js?v=20261130-1941"></script>
+<script src="js/config.js?v=20261130-2230"></script>
 <!-- Needs SUPABASE_URL/KEY from config.js and the CDN client above. -->
-<script src="js/auth.js?v=20261130-1941"></script>
-<script src="js/util.js?v=20261130-1941"></script>
-<script src="js/notifications.js?v=20261130-1941"></script>
-<script src="js/dates.js?v=20261130-1941"></script>
-<script src="js/store.js?v=20261130-1941"></script>
-<script src="js/tasks.js?v=20261130-1941"></script>
-<script src="js/app-shell.js?v=20261130-1941"></script>
-<script src="js/table-pager.js?v=20261130-1941"></script>
-<script src="js/record-list.js?v=20261130-1941"></script>
-<script src="js/item-pane.js?v=20261130-1941"></script>
-<script src="js/campaign-form.js?v=20261130-1941"></script>
-<script src="js/trade-show-form.js?v=20261130-1941"></script>
-<script src="js/banners.js?v=20261130-1941"></script>
-<script src="js/banner-form.js?v=20261130-1941"></script>
-<script src="js/mailchimp.js?v=20261130-1941"></script>
-<script src="js/style-import.js?v=20261130-1941"></script>
-<script src="js/column-filter.js?v=20261130-1941"></script>
-<script src="js/styles.js?v=20261130-1941"></script>
-<script src="js/style-images.js?v=20261130-1941"></script>
-<script src="js/sample-photos.js?v=20261130-1941"></script>
-<script src="js/photoshoots.js?v=20261130-1941"></script>
-<script src="js/complete.js?v=20261130-1941"></script>
-<script src="js/photoshoot-form.js?v=20261130-1941"></script>
-<script src="js/purchase-orders.js?v=20261130-1941"></script>
-<script src="js/production-import.js?v=20261130-1941"></script>
-<script src="js/ats-import.js?v=20261130-1941"></script>
-<script src="js/n41-import.js?v=20261130-1941"></script>
-<script src="js/style-pane.js?v=20261130-1941"></script>
-<script src="js/magento.js?v=20261130-1941"></script>
-<script src="js/magento-availability.js?v=20261130-1941"></script>
-<script src="js/magento-photos.js?v=20261130-1941"></script>
-<script src="js/magento-group-order.js?v=20261130-1941"></script>
-<script src="js/magento-sales.js?v=20261130-1941"></script>
-<script src="js/magento-n41.js?v=20261130-1941"></script>
-<script src="js/magento-events.js?v=20261130-1941"></script>
-<script src="js/trade-show-import.js?v=20261130-1941"></script>
-<script src="js/magento-groups.js?v=20261130-1941"></script>
-<script src="js/table-view.js?v=20261130-1941"></script>
-<script src="js/exports.js?v=20261130-1941"></script>
-<script src="js/copy-menu.js?v=20261130-1941"></script>
-<script src="js/row-quick-select.js?v=20261130-1941"></script>
-<script src="js/pane-dismiss.js?v=20261130-1941"></script>
-<script src="js/shortcuts.js?v=20261130-1941"></script>
-<script src="js/header-search.js?v=20261130-1941"></script>
-<script src="js/calendar.js?v=20261130-1941"></script>
-<script src="js/holidays.js?v=20261130-1941"></script>
-<script src="js/email.js?v=20261130-1941"></script>
-<script src="js/po-detail.js?v=20261130-1941"></script>
-<script src="js/chat.js?v=20261130-1941"></script>
-<script src="js/activity.js?v=20261130-1941"></script>
-<script src="js/n41-orders.js?v=20261130-1941"></script>
-<script src="js/home.js?v=20261130-1941"></script>
-<script src="js/sales.js?v=20261130-1941"></script>
-<script src="js/main.js?v=20261130-1941"></script>
+<script src="js/auth.js?v=20261130-2230"></script>
+<script src="js/util.js?v=20261130-2230"></script>
+<script src="js/notifications.js?v=20261130-2230"></script>
+<script src="js/dates.js?v=20261130-2230"></script>
+<script src="js/store.js?v=20261130-2230"></script>
+<script src="js/tasks.js?v=20261130-2230"></script>
+<script src="js/app-shell.js?v=20261130-2230"></script>
+<script src="js/table-pager.js?v=20261130-2230"></script>
+<script src="js/record-list.js?v=20261130-2230"></script>
+<script src="js/item-pane.js?v=20261130-2230"></script>
+<script src="js/campaign-form.js?v=20261130-2230"></script>
+<script src="js/trade-show-form.js?v=20261130-2230"></script>
+<script src="js/banners.js?v=20261130-2230"></script>
+<script src="js/banner-form.js?v=20261130-2230"></script>
+<script src="js/mailchimp.js?v=20261130-2230"></script>
+<script src="js/google.js?v=20261130-2230"></script>
+<script src="js/style-import.js?v=20261130-2230"></script>
+<script src="js/column-filter.js?v=20261130-2230"></script>
+<script src="js/styles.js?v=20261130-2230"></script>
+<script src="js/style-images.js?v=20261130-2230"></script>
+<script src="js/sample-photos.js?v=20261130-2230"></script>
+<script src="js/photoshoots.js?v=20261130-2230"></script>
+<script src="js/complete.js?v=20261130-2230"></script>
+<script src="js/photoshoot-form.js?v=20261130-2230"></script>
+<script src="js/purchase-orders.js?v=20261130-2230"></script>
+<script src="js/production-sync.js?v=20261130-2230"></script>
+<script src="js/ats-import.js?v=20261130-2230"></script>
+<script src="js/n41-import.js?v=20261130-2230"></script>
+<script src="js/style-pane.js?v=20261130-2230"></script>
+<script src="js/magento.js?v=20261130-2230"></script>
+<script src="js/magento-availability.js?v=20261130-2230"></script>
+<script src="js/magento-photos.js?v=20261130-2230"></script>
+<script src="js/magento-group-order.js?v=20261130-2230"></script>
+<script src="js/magento-sales.js?v=20261130-2230"></script>
+<script src="js/magento-n41.js?v=20261130-2230"></script>
+<script src="js/magento-events.js?v=20261130-2230"></script>
+<script src="js/trade-show-import.js?v=20261130-2230"></script>
+<script src="js/magento-groups.js?v=20261130-2230"></script>
+<script src="js/table-view.js?v=20261130-2230"></script>
+<script src="js/exports.js?v=20261130-2230"></script>
+<script src="js/copy-menu.js?v=20261130-2230"></script>
+<script src="js/row-quick-select.js?v=20261130-2230"></script>
+<script src="js/pane-dismiss.js?v=20261130-2230"></script>
+<script src="js/shortcuts.js?v=20261130-2230"></script>
+<script src="js/header-search.js?v=20261130-2230"></script>
+<script src="js/calendar.js?v=20261130-2230"></script>
+<script src="js/holidays.js?v=20261130-2230"></script>
+<script src="js/email.js?v=20261130-2230"></script>
+<script src="js/po-detail.js?v=20261130-2230"></script>
+<script src="js/chat.js?v=20261130-2230"></script>
+<script src="js/activity.js?v=20261130-2230"></script>
+<script src="js/n41-orders.js?v=20261130-2230"></script>
+<script src="js/home.js?v=20261130-2230"></script>
+<script src="js/sales.js?v=20261130-2230"></script>
+<script src="js/main.js?v=20261130-2230"></script>
 </body>
 </html>

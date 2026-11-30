@@ -3,6 +3,7 @@ const source=fs.readFileSync('js/magento-sales.js','utf8');
 async function test({confirm=true,ok=true}={}) {
   const calls=[],notices=[],confirmations=[];
   const ctx={
+    startBackgroundTask:()=>({update:()=>{},finish:n=>notices.push(n)}),
     confirm:msg=>{confirmations.push(msg);return confirm;},notify:n=>notices.push(n),
     renderMgSalesPane:()=>{},syncMgN41FlaggedButton:()=>{},forgetMgSkuList:()=>{},
     loadMgIndex:async()=>{},loadMgOpenOrders:async()=>{},getCurrentAppView:()=> 'styles',

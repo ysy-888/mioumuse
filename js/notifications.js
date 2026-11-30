@@ -37,21 +37,31 @@ const NOTIF_CATEGORIES = {
   inventory: "Inventory",
   orders: "Orders",
   tasks: "Tasks",
+  samples: "Samples",
   system: "System",
 };
 
 const NOTIF_TOAST_MS = { chat: 6000 };
 
 /** Newest first: { id, msg, type: "success" | "error" | "info", category, at, read }. */
-let notifications = loadNotifications();
+const backgroundTasks = new Map();
+const backgroundOwner = (() => {
+  try {
+    const key = "crm.backgroundTab";
+    const owner = sessionStorage.getItem(key) || `tab-${Date.now()}-${Math.random()}`;
+    sessionStorage.setItem(key, owner);
+    return owner;
+  } catch { return `tab-${Date.now()}-${Math.random()}`; }
+})();
+let notifications = loadNotifications(true);
 let notifPanelFilter = "all";
 let notifPanelTimer = null;
 
-function loadNotifications() {
+function loadNotifications(recover = false) {
   try {
     const list = JSON.parse(localStorage.getItem(NOTIF_STORE_KEY) || "[]");
     return Array.isArray(list)
-      ? list.filter(n => n && n.msg).map(n => ({ ...n, category: NOTIF_CATEGORIES[n.category] ? n.category : "system" }))
+      ? list.filter(n => n && n.msg).map(n => ({ ...n, ...(recover && n.status === "running" && n.owner === backgroundOwner ? { status: "interrupted", type: "error", msg: `${n.msg} — interrupted when this tab reloaded; check the result before retrying.`, read: false } : {}), category: NOTIF_CATEGORIES[n.category] ? n.category : "system" }))
       : [];
   } catch {
     return [];
@@ -62,6 +72,40 @@ function saveNotifications() {
   try {
     localStorage.setItem(NOTIF_STORE_KEY, JSON.stringify(notifications));
   } catch { /* private window or full: the list just lasts this visit */ }
+}
+
+/** One live notification per operation; callers update it until the work settles. */
+function getBackgroundTask(key) { return backgroundTasks.get(key) ?? null; }
+function trimNotifications() {
+  const running = notifications.filter(n => n.status === "running");
+  notifications = [...running, ...notifications.filter(n => n.status !== "running").slice(0, Math.max(0, NOTIF_MAX - running.length))];
+}
+function startBackgroundTask({ key, title, category = "system", total = null, toast = true }) {
+  if (backgroundTasks.has(key)) return null;
+  const entry = { id: `job-${Date.now()}-${Math.random().toString(36).slice(2)}`, owner: backgroundOwner,
+    msg: title, title, category, type: "info", status: "running", at: Date.now(), read: false, completed: 0, total };
+  notifications.unshift(entry);
+  const publish = () => {
+    const at = notifications.findIndex(n => n.id === entry.id);
+    if (at < 0) notifications.unshift(entry); else notifications[at] = entry;
+    trimNotifications(); saveNotifications(); renderNotifications();
+  };
+  const task = {
+    update({ msg = entry.msg, completed = entry.completed, total = entry.total } = {}) {
+      if (entry.status !== "running") return;
+      Object.assign(entry, { msg, completed, total }); publish();
+    },
+    finish({ msg = `${title} complete`, type = "success", toast: show = toast } = {}) {
+      if (entry.status !== "running") return;
+      Object.assign(entry, { msg, type, status: type === "error" ? "failed" : "complete", read: false, at: Date.now() });
+      backgroundTasks.delete(key); publish();
+      if (show) showToast(msg, type);
+    },
+    entry,
+  };
+  backgroundTasks.set(key, task); publish();
+  if (toast) showToast(`${title} — running in the background. Keep this tab open.`, "");
+  return task;
 }
 
 // ── Messages (bottom right) ──────────────────────────────────────────────────
@@ -172,7 +216,7 @@ function addNotification(msg, type, category = "system") {
     prev.read = false;
   } else {
     notifications.unshift({ id: `${now.toString(36)}${Math.random().toString(36).slice(2, 7)}`, msg, type, category, at: now, read: false });
-    if (notifications.length > NOTIF_MAX) notifications.length = NOTIF_MAX;
+    trimNotifications();
   }
   saveNotifications();
   renderNotifications();
@@ -190,13 +234,13 @@ function markAllNotificationsRead() {
 }
 
 function removeNotification(id) {
-  notifications = notifications.filter(n => n.id !== id);
+  notifications = notifications.filter(n => n.id !== id || n.status === "running");
   saveNotifications();
   renderNotifications();
 }
 
 function clearNotifications() {
-  notifications = [];
+  notifications = notifications.filter(n => n.status === "running");
   saveNotifications();
   renderNotifications();
 }
@@ -224,13 +268,18 @@ function notificationDayLabel(at) {
 }
 
 function notificationItemHtml(n, { removable = false } = {}) {
+  const running = n.status === "running";
+  const progress = running && Number.isFinite(n.total) && n.total > 0
+    ? `<progress class="notif-task-progress" max="${n.total}" value="${Math.min(n.completed || 0, n.total)}" aria-label="Task progress"></progress><span>${n.completed || 0} / ${n.total}</span>` : "";
+  const status = running ? `<div class="notif-task-status"><span class="notif-task-spinner" aria-hidden="true"></span>Running ${progress}</div>`
+    : n.status ? `<div class="notif-task-status">${n.status === "complete" ? "Complete" : n.status === "interrupted" ? "Interrupted" : "Failed"}</div>` : "";
   return `<li class="notif-item notif-item--${n.type}${n.read ? "" : " is-unread"}" data-id="${n.id}">
     <span class="notif-item-icon">${NOTIF_ICONS[n.type] || NOTIF_ICONS.info}</span>
     <div class="notif-item-body">
-      <div class="notif-item-msg">${escapeNotifHtml(n.msg)}</div>
+      <div class="notif-item-msg">${escapeNotifHtml(n.msg)}</div>${status}
       <div class="notif-item-meta"><span class="notif-item-cat">${NOTIF_CATEGORIES[n.category] ?? "System"}</span><span aria-hidden="true">·</span><time class="notif-item-time" datetime="${new Date(n.at).toISOString()}" title="${escapeNotifHtml(new Date(n.at).toLocaleString())}">${notificationTime(n.at)}</time></div>
     </div>
-    ${removable ? `<button type="button" class="notif-item-remove" data-remove="${n.id}" aria-label="Remove notification" title="Remove">✕</button>` : ""}
+    ${removable && !running ? `<button type="button" class="notif-item-remove" data-remove="${n.id}" aria-label="Remove notification" title="Remove">✕</button>` : ""}
   </li>`;
 }
 
@@ -248,17 +297,22 @@ function renderNotificationBadge() {
   const badge = document.getElementById("notifBadge");
   const btn = document.getElementById("notifBtn");
   const count = unreadNotificationCount();
+  const running = notifications.filter(n => n.status === "running").length;
+  const badgeCount = notifications.filter(n => !n.read || n.status === "running").length;
+  btn?.classList.toggle("has-running-tasks", running > 0);
+  if (btn) btn.title = running ? `${running} background ${running === 1 ? "task" : "tasks"} running` : "Notifications";
   if (badge) {
-    badge.hidden = count === 0;
-    badge.textContent = count > 99 ? "99+" : String(count);
+    badge.hidden = badgeCount === 0;
+    badge.textContent = badgeCount > 99 ? "99+" : String(badgeCount);
   }
-  btn?.setAttribute("aria-label", count ? `Notifications, ${count} unread` : "Notifications");
+  btn?.setAttribute("aria-label", `Notifications${count ? `, ${count} unread` : ""}${running ? `, ${running} running` : ""}`);
 }
 
 function renderNotificationDropdown() {
   const list = document.getElementById("notifDropdownList");
   if (!list) return;
-  const latest = notifications.slice(0, NOTIF_DROPDOWN_COUNT);
+  const running = notifications.filter(n => n.status === "running");
+  const latest = [...running, ...notifications.filter(n => n.status !== "running").slice(0, Math.max(0, NOTIF_DROPDOWN_COUNT - running.length))];
   list.innerHTML = latest.length
     ? latest.map(n => notificationItemHtml(n)).join("")
     : `<li class="notif-empty">No notifications yet</li>`;
@@ -277,6 +331,7 @@ function renderNotificationPanel() {
   const filters = [
     { key: "all", label: "All", match: () => true },
     { key: "unread", label: "Unread", match: n => !n.read },
+    { key: "running", label: "Running", match: n => n.status === "running" },
     ...Object.entries(NOTIF_CATEGORIES).map(([key, label]) => ({ key: `cat:${key}`, label, match: n => n.category === key })),
     { key: "error", label: "Errors", match: n => n.type === "error" },
   ];
@@ -289,7 +344,7 @@ function renderNotificationPanel() {
   if (!shown.some(f => f.key === notifPanelFilter)) notifPanelFilter = "all";
   filtersEl.innerHTML = shown.map(f => `<button type="button" class="notif-filter${f.key === notifPanelFilter ? " is-active" : ""}" data-filter="${f.key}" aria-pressed="${f.key === notifPanelFilter}">${f.label}<span class="notif-filter-count">${counts[f.key]}</span></button>`).join("");
 
-  const items = notifications.filter(matches[notifPanelFilter]);
+  const items = notifications.filter(matches[notifPanelFilter]).sort((a, b) => Number(b.status === "running") - Number(a.status === "running") || b.at - a.at);
   if (!items.length) {
     listEl.innerHTML = `<div class="notif-empty notif-empty--panel">${notifications.length ? "Nothing here" : "No notifications yet"}</div>`;
   } else {
@@ -307,7 +362,7 @@ function renderNotificationPanel() {
     listEl.innerHTML = `${html}</ul>`;
   }
   document.getElementById("notifPanelMarkRead").disabled = !notifications.some(n => !n.read);
-  document.getElementById("notifPanelClear").disabled = !notifications.length;
+  document.getElementById("notifPanelClear").disabled = !notifications.some(n => n.status !== "running");
 }
 
 // ── Bell, dropdown and panel ─────────────────────────────────────────────────
@@ -369,6 +424,7 @@ function trackAppFooterHeight() {
 }
 
 function initNotifications() {
+  saveNotifications(); // persist any interrupted jobs recovered after a reload
   trackAppFooterHeight();
   renderNotificationBadge();
 
@@ -395,8 +451,9 @@ function initNotifications() {
   panel.querySelector(".notif-panel-close")?.addEventListener("click", closeNotificationPanel);
   document.getElementById("notifPanelMarkRead")?.addEventListener("click", markAllNotificationsRead);
   document.getElementById("notifPanelClear")?.addEventListener("click", () => {
-    if (!notifications.length) return;
-    if (!window.confirm(`Clear all ${notifications.length} notifications?`)) return;
+    const count = notifications.filter(n => n.status !== "running").length;
+    if (!count) return;
+    if (!window.confirm(`Clear ${count} notifications? Running tasks will remain visible.`)) return;
     clearNotifications();
   });
   document.getElementById("notifPanelFilters")?.addEventListener("click", e => {
@@ -426,10 +483,19 @@ function initNotifications() {
     else if (!panel.hidden) closeNotificationPanel();
   });
 
+  window.addEventListener("pagehide", event => {
+    if (event.persisted) return;
+    for (const task of [...backgroundTasks.values()]) task.finish({ msg: `${task.entry.msg} — tab closed before completion. Check the result before retrying.`, type: "error", toast: false });
+  });
+
   // Another tab added or read some.
   window.addEventListener("storage", e => {
     if (e.key !== NOTIF_STORE_KEY) return;
     notifications = loadNotifications();
+    backgroundTasks.forEach(task => {
+      notifications = notifications.filter(n => n.id !== task.entry.id);
+      notifications.unshift(task.entry);
+    });
     renderNotifications();
   });
 }

@@ -539,7 +539,7 @@ function renderMagentoSubview() {
     mgOrdersWrap: view === "orders",
     mgCustomersWrap: view === "customers",
     mgEventsWrap: view === "events",
-    mgPager: view !== "categories" && view !== "events",
+    mgPager: view !== "events", // Categories: the picked category's products (renderMgCatPager)
     // Groups are about products only.
     mgGroupsStatus: products,
   };
@@ -749,21 +749,27 @@ function arrangeMgRows(items) {
 function createMgNameCell(product, role) {
   const wrap = document.createElement("span");
   wrap.className = "mg-name-cell";
+  const heading = document.createElement("span");
+  heading.className = "mg-name-heading";
+  const pills = document.createElement("span");
+  pills.className = "mg-name-pills";
   if (role === "child" || role === "last") {
     const branch = document.createElement("span");
     branch.className = "mg-group-branch";
     branch.setAttribute("aria-hidden", "true");
-    wrap.appendChild(branch);
+    heading.appendChild(branch);
+    wrap.classList.add("has-group-branch");
   }
   const text = document.createElement("span");
   text.className = "mg-name-text";
+  text.title = product.name || product.sku;
   mountSearchHighlightedText(text, product.name);
-  wrap.appendChild(text);
+  heading.appendChild(text);
   if (mgDuplicateSkus.has(product.sku)) {
     const warning = document.createElement("span");
     warning.className = "mg-unlinked-flag";
     warning.textContent = "Duplicate SKU";
-    wrap.appendChild(warning);
+    heading.appendChild(warning);
   }
   const atsCheck = mgAtsComparison(product);
   if (["pack-missing", "pack-ambiguous"].includes(atsCheck.state)) {
@@ -771,12 +777,14 @@ function createMgNameCell(product, role) {
     flag.className = "mg-unlinked-flag";
     flag.textContent = "Check pack";
     flag.title = atsCheck.message;
-    wrap.appendChild(flag);
+    pills.appendChild(flag);
   }
-  if (product.type === "grouped") wrap.appendChild(createMgChildCount(product));
-  if (product.unlinkedGroup) wrap.appendChild(createMgUnlinkedFlag(product));
+  if (product.type === "grouped") heading.appendChild(createMgChildCount(product));
+  if (product.unlinkedGroup && isMgFlagged(product.sku)) pills.appendChild(createMgUnlinkedFlag(product));
   const admin = createMgAdminIcon("products", product.id, "Open in Magento");
-  if (admin) wrap.appendChild(admin);
+  if (admin) heading.appendChild(admin);
+  wrap.appendChild(heading);
+  if (pills.childElementCount) wrap.appendChild(pills);
   return wrap;
 }
 
@@ -908,6 +916,11 @@ function formatMgN41Qty(product, field) {
   return value === null || value === 0 ? EMPTY_DISPLAY : value.toLocaleString();
 }
 
+function refreshMgProductGroups() {
+  mgPage.items.filter(p => p.type === "grouped").forEach(applyMgGroups);
+  mgPage.items.forEach(applyMgGroups);
+}
+
 /** Match the Available pill; unknown availability never gets a highlight. */
 function isMgAvailableSimple(product) {
   return product.type === "simple" && mgAvailability(product.sku).available === true;
@@ -935,6 +948,9 @@ function renderMgProducts() {
   }
 
   setActiveSearchQuery(mgQuery.search.toLowerCase());
+  // A pane or catalog check can refresh live links after these row objects were loaded.
+  // Register any new parent evidence first, then recalculate every child's flags.
+  refreshMgProductGroups();
   rememberMgProducts(mgPage.items);
   const rows = arrangeMgRows(mgPage.items).map(({ product, role }) => {
     const tr = document.createElement("tr");
@@ -1116,7 +1132,7 @@ function clearMgSelection() {
 let mgAddingGroups = false;
 async function addMgMatchingGroups(skus) {
   if (mgAddingGroups) {
-    showIndicator("Products are already being added; progress is in the bottom-right corner.", "error");
+    showIndicator("Products are already being added; progress is in Notifications.", "error");
     return;
   }
   if (skus.some(sku => !mgRequireUniqueSku(sku))) return;
@@ -1128,11 +1144,14 @@ async function addMgMatchingGroups(skus) {
     showIndicator("No flagged products selected with a matching group.", "error");
     return;
   }
+  const task = startBackgroundTask({ key: "mg-add-groups", title: "Adding products to matching groups", category: "inventory", total: assignments.length });
+  if (!task) return;
   mgAddingGroups = true;
   const progress = document.getElementById("mgGroupProgress");
   const addButton = document.getElementById("mgBulkAddGroupsBtn");
   const results = [];
   const updateProgress = () => {
+    task.update({ completed: results.length });
     if (!progress) return;
     const added = results.filter(r => r.ok).length;
     const failed = results.length - added;
@@ -1159,9 +1178,9 @@ async function addMgMatchingGroups(skus) {
     }
     const failed = results.filter(r => !r.ok);
     const skipped = skus.length - assignments.length;
-    showIndicator(`${results.filter(r => r.ok).length} added to their groups${skipped ? `; ${skipped} without a flag skipped` : ""}${failed.length ? `; ${failed.length} failed: ${failed.map(r => `${r.sku}: ${r.error}`).join("; ")}` : ""}`, failed.length ? "error" : "success");
+    task.finish({ msg: `${results.filter(r => r.ok).length} added to their groups${skipped ? `; ${skipped} without a flag skipped` : ""}${failed.length ? `; ${failed.length} failed: ${failed.map(r => `${r.sku}: ${r.error}`).join("; ")}` : ""}`, type: failed.length ? "error" : "success" });
   } catch (error) {
-    showIndicator(`${results.filter(r => r.ok).length} added before stopping. ${error.message || "Couldn't add products to their groups."}`, "error");
+    task.finish({ msg: `${results.filter(r => r.ok).length} added before stopping. ${error.message || "Couldn't add products to their groups."}`, type: "error" });
   } finally {
     if (progress) progress.hidden = true;
     if (addButton) addButton.disabled = false;
@@ -1185,51 +1204,53 @@ const MG_BULK_LABELS = {
 };
 
 async function runMgBulk(op, categoryId = "") {
+  if (getBackgroundTask("mg-product-bulk")) return;
+  const selectedIds = new Set(mgSelected);
   const skus = mgSelectedSkus();
-  if (skus.some(sku => !mgRequireUniqueSku(sku))) return;
-  if (!skus.length) return;
+  if (!skus.length || skus.some(sku => !mgRequireUniqueSku(sku))) return;
   const n = skus.length === 1 ? "1 product" : `${skus.length.toLocaleString()} products`;
-  if (!confirm(MG_BULK_LABELS[op](n, categoryId ? getMgCategoryPath(categoryId) : ""))) return;
-
-  setAppLoading(true, `Updating ${n} in Magento…`);
+  const label = MG_BULK_LABELS[op](n, categoryId ? getMgCategoryPath(categoryId) : "");
+  if (!confirm(label)) return;
+  const task = startBackgroundTask({ key: "mg-product-bulk", title: label.replace(/\?$/, ""), category: "inventory", total: skus.length });
+  if (!task) return;
+  const results = [];
+  let stopped = "";
   try {
-    // The Edge Function takes up to 500 at a time.
-    const results = [];
-    for (let i = 0; i < skus.length; i += 500) {
-      const res = await callMagento("bulk", { skus: skus.slice(i, i + 500), op, categoryId });
-      results.push(...(res?.results ?? []));
-    }
-    const failed = results.filter(r => !r.ok);
-    mgSelected = new Set([...mgSelected].filter(id => failed.some(r => r.sku === mgSelectionProducts.get(id)?.sku)));
-    // Category changes move the counts on the Categories view too.
-    if (op === "addCategory" || op === "removeCategory") {
-      mgCategories = await callMagento("categories").catch(() => mgCategories);
-      mgCategoryById = new Map(mgCategories.map(c => [c.id, c]));
-      renderMgCategoriesTable();
-    }
-    // Enabling or disabling moves the Status filter's counts.
-    if (op === "enable" || op === "disable") {
-      mgFacets = await callMagento("facets").catch(() => mgFacets);
-      // The changed products' status, for availability (they may be on other pages).
-      const status = op === "enable" ? 1 : 2;
-      results.filter(r => r.ok).forEach(r => {
+    for (let i = 0; i < skus.length; i += 25) {
+      const batch = skus.slice(i, i + 25);
+      const response = await callMagento("bulk", { skus: batch, op, categoryId });
+      const done = mgBulkResults(batch, response);
+      results.push(...done);
+      done.filter(r => r.ok).forEach(r => {
+        for (const id of selectedIds) if (mgSelectionProducts.get(id)?.sku === r.sku) mgSelected.delete(id);
         const entry = mgIndex?.get(r.sku);
-        if (entry) entry.status = status;
+        if (!entry) return;
+        if (op === "enable" || op === "disable") entry.status = op === "enable" ? 1 : 2;
+        else if (op === "addCategory") entry.categoryIds = [...new Set([...(entry.categoryIds ?? []), String(categoryId)])];
+        else if (op === "removeCategory") entry.categoryIds = (entry.categoryIds ?? []).filter(id => String(id) !== String(categoryId));
       });
-      forgetMgSkuList();
-      renderMgAvailControls();
-    }
-    await loadMagentoProducts();
-    if (failed.length) {
-      const first = failed.slice(0, 3).map(r => `${r.sku}: ${r.error}`).join("; ");
-      showIndicator(`${failed.length} of ${results.length} failed (still ticked) — ${first}`, "error");
-    } else {
-      showIndicator(`Updated ${n}`, "success");
+      task.update({ completed: results.length });
     }
   } catch (err) {
-    showIndicator(err.message || "Couldn't update the products.", "error");
+    stopped = err.message || "Connection lost. Refresh before retrying the remaining products.";
+  }
+  try {
+    forgetMgSkuList();
+    if (op === "addCategory" || op === "removeCategory") {
+      mgCategories = await callMagento("categories");
+      mgCategoryById = new Map(mgCategories.map(c => [c.id, c]));
+      if (getCurrentAppView() === "magento" && mgSubview === "categories") renderMgCategoriesTable();
+    } else {
+      mgFacets = await callMagento("facets");
+      renderMgAvailControls();
+    }
+    if (getCurrentAppView() === "magento" && mgSubview === "products") await loadMagentoProducts();
+  } catch (err) {
+    stopped ||= `Updates may be saved; refresh the list: ${err.message}`;
   } finally {
-    setAppLoading(false);
+    const success = results.filter(r => r.ok).length;
+    const failed = results.filter(r => !r.ok);
+    task.finish({ msg: `${success} of ${skus.length} products updated.${failed.length ? ` ${failed.length} failed: ${failed.slice(0, 3).map(r => `${r.sku}: ${r.error}`).join("; ")}.` : ""}${stopped ? ` ${stopped}` : ""}`, type: stopped || failed.length ? "error" : "success" });
   }
 }
 
@@ -1270,6 +1291,9 @@ async function openMagentoPane(sku) {
     mgPane.loading = false;
     mgPane.error = err.message || "Couldn't load the product.";
   }
+  // Loading a Grouped pane may have supplied newer child links than the table's snapshot.
+  forgetMgSkuList();
+  renderMgProducts();
   renderMagentoPane();
 }
 
@@ -1633,6 +1657,7 @@ function moveMgCategory(dir) {
 async function loadMgCategoryDetail(id) {
   mgCatDetail = { id, url: null, urlError: "", products: [], total: 0, page: 0, loading: true, error: "" };
   mgCatPicked.clear();
+  mgCatListPage = 1;
   mgCatStyles = { id, skus: null, products: [], total: 0, loading: false, error: "" };
   renderMgCategoryDetail();
   if (mgCatView === "styles") loadMgCategoryStyles(id);
@@ -1683,6 +1708,7 @@ function setMgCatView(view) {
   if (view === mgCatView) return;
   mgCatView = view;
   mgCatPicked.clear();
+  mgCatListPage = 1;
   if (view === "styles" && mgCatStyles && mgCatStyles.skus === null) loadMgCategoryStyles(mgCatStyles.id);
   else renderMgCategoryDetail();
 }
@@ -1870,6 +1896,7 @@ function renderMgCategoryDetail() {
   if (!el) return;
   const category = mgCategoryById?.get(mgCatSelectedId);
   if (!category || mgCatDetail?.id !== category.id) {
+    renderMgCatPager(0);
     el.replaceChildren(Object.assign(document.createElement("p"), {
       className: "mg-cat-detail-empty",
       textContent: mgCategories.length ? "Pick a category to see its products and web address." : "",
@@ -1882,7 +1909,8 @@ function renderMgCategoryDetail() {
   const caret = focused ? [focused.selectionStart, focused.selectionEnd] : null;
   if (openColumnFilter?.th.closest("table")?.id === "mgCatProductsTable") closeColumnFilterPopover();
   const scrollLeft = el.querySelector(".mg-cat-products")?.scrollLeft ?? 0;
-  const scrollTop = el.querySelector(".mg-cat-products")?.scrollTop ?? 0;
+  const scrollTop = mgCatPageTurned ? 0 : el.querySelector(".mg-cat-products")?.scrollTop ?? 0;
+  mgCatPageTurned = false;
 
   const head = document.createElement("header");
   head.className = "mg-cat-detail-head";
@@ -2013,11 +2041,19 @@ function createMgCategoryPickBar(d) {
   const pickable = visibleMgCategoryProducts(d.products);
   const picked = d.products.filter(p => mgCatPicked.has(p.sku));
 
+  // Every product matching the search and filters, on every page — not just this page.
   const allPicked = pickable.length > 0 && pickable.every(p => mgCatPicked.has(p.sku));
+  if (picked.length) {
+    bar.append(Object.assign(document.createElement("span"), {
+      className: "mg-cat-pick-count",
+      textContent: `${picked.length.toLocaleString()} selected`,
+    }));
+  }
   const all = document.createElement("button");
   all.type = "button";
   all.className = "btn";
-  all.textContent = allPicked ? "Clear" : `Select all shown (${pickable.length})`;
+  all.textContent = allPicked ? "Clear" : `Select all (${pickable.length.toLocaleString()})`;
+  all.title = allPicked ? "" : "Select every product that matches, on every page";
   all.disabled = !pickable.length && !picked.length;
   all.addEventListener("click", () => {
     if (allPicked) mgCatPicked.clear();
@@ -2041,7 +2077,7 @@ function createMgCategoryPickBar(d) {
   remove.type = "button";
   remove.className = "btn";
   remove.textContent = "Remove from Category";
-  remove.disabled = !picked.length;
+  remove.disabled = !picked.length || Boolean(getBackgroundTask(`mg-remove-category:${mgCatSelectedId}`));
   remove.addEventListener("click", () => removeMgCategoryProducts(picked));
   bar.append(remove);
 
@@ -2091,6 +2127,31 @@ function createMgCategoryPickBar(d) {
 
 let mgCatProductSearch = "";
 let mgCatProductSort = { col: "name", dir: 1 };
+/** The products table's page (footer pager); back to 1 on a new category, view, search, sort or filter. */
+let mgCatListPage = 1;
+let mgCatListPageSize = readTablePageSize("mgCatProductsTable");
+let mgCatPageTurned = false;
+function renderMgCatPager(total) {
+  if (mgSubview !== "categories") return; // #mgPager belongs to the subview on screen
+  renderTablePager("mgPager", {
+    total,
+    page: mgCatListPage,
+    pageSize: mgCatListPageSize,
+    noun: "Products",
+    onPage: n => {
+      mgCatListPage = n;
+      mgCatPageTurned = true;
+      renderMgCategoryDetail();
+    },
+    onPageSize: n => {
+      mgCatListPageSize = n;
+      saveTablePageSize("mgCatProductsTable", n);
+      mgCatListPage = 1;
+      mgCatPageTurned = true;
+      renderMgCategoryDetail();
+    },
+  });
+}
 const MG_CAT_COLUMNS = [
   ["image", "Photo"], ["sku", "SKU / Style #"], ["name", "Name"],
   ["color", "Color"], ["type", "Type"], ["status", "Status"], ["available", "Available"],
@@ -2133,35 +2194,68 @@ function visibleMgCategoryProducts(products) {
       ? Number(x) - Number(y) : String(x).localeCompare(String(y), undefined, { numeric: true }));
   });
 }
+/** Fill missing API results explicitly; never report an unconfirmed write as successful. */
+function mgBulkResults(batch, response) {
+  const bySku = new Map((response?.results ?? []).map(r => [r.sku, r]));
+  return batch.map(sku => bySku.get(sku) ?? { sku, ok: false, error: "No result returned; refresh before retrying" });
+}
 async function removeMgCategoryProducts(products) {
   const id = mgCatSelectedId;
   const category = mgCategoryById.get(id);
+  const key = `mg-remove-category:${id}`;
+  if (getBackgroundTask(key)) return;
   const skus = [...new Set(products.map(p => p.sku))];
   if (!skus.length || skus.some(sku => !mgRequireUniqueSku(sku))) return;
   if (!confirm(`Remove ${skus.length} selected products from "${category.name}"?`)) return;
-  setAppLoading(true, "Removing products from category…");
+  const task = startBackgroundTask({ key, title: `Removing ${skus.length} products from "${category.name}"`, category: "inventory", total: skus.length });
+  if (!task) return;
+  const results = [];
+  let stopped = "";
+  renderMgCategoryDetail();
   try {
-    const results = [];
-    for (let i = 0; i < skus.length; i += 500) {
-      const res = await callMagento("bulk", { skus: skus.slice(i, i + 500), op: "removeCategory", categoryId: id });
-      results.push(...(res.results ?? []));
+    for (let i = 0; i < skus.length; i += 25) {
+      const batch = skus.slice(i, i + 25);
+      const response = await callMagento("bulk", { skus: batch, op: "removeCategory", categoryId: id });
+      const batchResults = mgBulkResults(batch, response);
+      results.push(...batchResults);
+      const removed = new Set(batchResults.filter(r => r.ok).map(r => r.sku));
+      removed.forEach(sku => {
+        if (mgCatSelectedId === id) mgCatPicked.delete(sku);
+        const product = mgIndex?.get(sku);
+        if (product) product.categoryIds = (product.categoryIds ?? []).filter(c => String(c) !== String(id));
+      });
+      const currentCategory = mgCategoryById.get(id);
+      if (currentCategory) currentCategory.productCount = Math.max(0, currentCategory.productCount - removed.size);
+      // Touch only this category's current view; navigation remains independent.
+      if (mgCatSelectedId === id) {
+        for (const list of [mgCatDetail, mgCatStyles]) {
+          if (list?.id !== id) continue;
+          const before = list.products.length;
+          list.products = list.products.filter(p => !removed.has(p.sku));
+          list.total = Math.max(list.products.length, list.total - (before - list.products.length));
+        }
+        renderMgCategoryDetail();
+      }
+      task.update({ completed: results.length });
     }
-    const removed = new Set(results.filter(r => r.ok).map(r => r.sku));
-    removed.forEach(sku => {
-      mgCatPicked.delete(sku);
-      const p = mgIndex?.get(sku);
-      if (p) p.categoryIds = (p.categoryIds ?? []).filter(c => String(c) !== String(id));
-    });
-    category.productCount = Math.max(0, category.productCount - removed.size);
-    if (mgCatSelectedId === id) {
-      await loadMgCategoryDetail(id);
-      results.filter(r => !r.ok).forEach(r => mgCatPicked.add(r.sku));
-    }
-    renderMgCategoriesTable();
-    showIndicator(`${removed.size} removed${results.some(r => !r.ok) ? "; some products could not be removed" : ""}`, results.some(r => !r.ok) ? "error" : "success");
   } catch (err) {
-    showIndicator(err.message || "Couldn't remove products.", "error");
-  } finally { setAppLoading(false); }
+    stopped = err.message || "Connection lost; refresh before retrying the remaining products.";
+  } finally {
+    const removed = results.filter(r => r.ok).length;
+    const failed = results.filter(r => !r.ok);
+    // Deletion changes server paging offsets. Restart only the category still on screen.
+    if (getCurrentAppView() === "magento" && mgSubview === "categories" && mgCatSelectedId === id) {
+      const selected = new Set(mgCatPicked);
+      try {
+        await loadMgCategoryDetail(id);
+        if (mgCatSelectedId === id) selected.forEach(sku => mgCatPicked.add(sku));
+      } catch (err) {
+        stopped ||= `Refresh the category list: ${err.message}`;
+      }
+    }
+    task.finish({ msg: `${removed} of ${skus.length} removed from "${category.name}".${failed.length ? ` ${failed.length} failed: ${failed.slice(0, 3).map(r => `${r.sku}: ${r.error}`).join("; ")}.` : ""}${stopped ? ` ${stopped}` : ""}`, type: stopped || failed.length ? "error" : "success" });
+    if (getCurrentAppView() === "magento" && mgSubview === "categories") renderMgCategoriesTable();
+  }
 }
 function createMgCategoryProductTable(d) {
   if (mgIndex) d.products.forEach(p => { if (p.qty == null) fillMgStockFromIndex(p); });
@@ -2173,9 +2267,15 @@ function createMgCategoryProductTable(d) {
   table.className = "record-table mg-cat-product-table";
   registerColumnSort(table.id, (col, dir) => {
     mgCatProductSort = { col: dir ? col : null, dir: dir === "desc" ? -1 : 1 };
+    mgCatListPage = 1;
     renderMgCategoryDetail();
   });
   const columns = mgCategoryShownColumns();
+  const matching = visibleMgCategoryProducts(d.products);
+  mgCatListPage = clampTablePage(mgCatListPage, matching.length, mgCatListPageSize);
+  const pageStart = (mgCatListPage - 1) * mgCatListPageSize;
+  const shown = matching.slice(pageStart, pageStart + mgCatListPageSize);
+  renderMgCatPager(matching.length);
   const head = table.createTHead();
   const labels = head.insertRow();
   const selectHead = document.createElement("th");
@@ -2184,8 +2284,8 @@ function createMgCategoryProductTable(d) {
   const selectAll = document.createElement("input");
   selectAll.type = "checkbox";
   selectAll.className = "row-select";
-  selectAll.setAttribute("aria-label", "Select all shown products");
-  const shown = visibleMgCategoryProducts(d.products);
+  selectAll.setAttribute("aria-label", "Select the products on this page");
+  selectAll.title = "Select this page";
   const selectedCount = shown.filter(p => mgCatPicked.has(p.sku)).length;
   selectAll.checked = shown.length > 0 && selectedCount === shown.length;
   selectAll.indeterminate = selectedCount > 0 && selectedCount < shown.length;
@@ -2216,14 +2316,17 @@ function createMgCategoryProductTable(d) {
         return [...counts].sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }))
           .map(([key, count]) => ({ key, label: key || EMPTY_DISPLAY, count }));
       },
-      onChange: () => renderMgCategoryDetail(),
+      onChange: () => {
+        mgCatListPage = 1;
+        renderMgCategoryDetail();
+      },
     });
     setColumnFilterSelection(table.id, col, selection);
     labels.append(th);
   });
   const body = table.createTBody();
   setActiveSearchQuery(mgCatProductSearch.toLowerCase());
-  visibleMgCategoryProducts(d.products).forEach(p => {
+  shown.forEach(p => {
     const row = body.insertRow();
     row.className = "clickable-row";
     row.classList.toggle("is-picked", mgCatPicked.has(p.sku));
@@ -2272,6 +2375,27 @@ function createMgCategoryProductTable(d) {
     const cell = body.insertRow().insertCell();
     cell.colSpan = columns.length + 1;
     cell.textContent = d.loading ? "Loading products…" : "No products match.";
+  }
+  // The whole page is ticked and there are more pages: offer the rest too.
+  const allMatchingPicked = matching.every(p => mgCatPicked.has(p.sku));
+  if (matching.length > shown.length && shown.length && selectedCount === shown.length) {
+    const note = document.createElement("div");
+    note.className = "mg-cat-select-all-note";
+    const text = document.createElement("span");
+    text.textContent = allMatchingPicked
+      ? `All ${matching.length.toLocaleString()} products are selected.`
+      : `All ${shown.length.toLocaleString()} on this page are selected.`;
+    const link = document.createElement("button");
+    link.type = "button";
+    link.className = "btn-link";
+    link.textContent = allMatchingPicked ? "Clear selection" : `Select all ${matching.length.toLocaleString()} products`;
+    link.addEventListener("click", () => {
+      if (allMatchingPicked) mgCatPicked.clear();
+      else matching.forEach(p => mgCatPicked.add(p.sku));
+      renderMgCategoryDetail();
+    });
+    note.append(text, link);
+    wrap.append(note);
   }
   wrap.append(table);
   return wrap;
@@ -2500,6 +2624,7 @@ function initMagento() {
     const value = e.target.value;
     if (mgSubview === "categories") {
       mgCatProductSearch = value;
+      mgCatListPage = 1;
       renderMgCategoryDetail();
       return;
     }

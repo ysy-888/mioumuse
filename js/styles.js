@@ -356,10 +356,11 @@ function createStyleStatusPill(status) {
  * listed, or already done); Photoshoot / CG when it is — and beside them the
  * date it's scheduled for or was shot.
  */
-function createStyleShootCell(style, { suggested = false, editSample = false } = {}) {
+function createStyleShootCell(style, { suggested = false, editSample = false, sample = true } = {}) {
   const wrap = document.createElement("span");
   wrap.className = "style-shoot-cell";
-  const addSample = editSample ? addSampleStatusSelect : addSampleStatusPill;
+  // Need to Shoot has its own Sample column, so leaves it out here.
+  const addSample = !sample ? () => {} : editSample ? addSampleStatusSelect : addSampleStatusPill;
   const fill = () => {
     if (isNoShootStyle(style.styleNo, style.color)) {
       const none = document.createElement("span");
@@ -475,14 +476,19 @@ function createSampleStatusSelect(style) {
   const select = document.createElement("select");
   select.className = "sample-status-select";
   select.setAttribute("aria-label", `Sample status for ${style.styleNo} ${style.color}`);
+  // Always the best sample it has (TOP > SHOW > PP), so that's the only choice;
+  // blank only when it has none.
+  const best = saved ? bestSampleStatus(saved) : "";
   const options = SAMPLE_STATUSES.map(s => {
     const has = hasSample(saved, s.key);
     const o = new Option(s.label, s.key);
-    o.disabled = !has;
-    o.title = has ? "" : `No ${s.label} sample ticked`;
+    o.disabled = s.key !== best;
+    o.title = !has ? `No ${s.label} sample ticked` : s.key !== best ? `A better sample is in — ${getSampleStatusLabel(best)}` : "";
     return o;
   });
-  select.append(new Option("—", ""), ...options);
+  const blank = new Option("—", "");
+  blank.disabled = Boolean(best);
+  select.append(blank, ...options);
   const show = value => {
     select.value = value;
     select.dataset.sample = value;

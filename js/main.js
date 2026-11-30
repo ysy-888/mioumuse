@@ -25,6 +25,7 @@ async function loadAndShowApp() {
     await syncTableViewsFromAccount();
     // Mailchimp catches up in the background; the app doesn't wait on it.
     syncMailchimp();
+    startProductionSync(); // js/production-sync.js — the Google production sheet, when connected
     restoreStyleImageFolder();
     restoreSamplePhotoFolder(); // js/sample-photos.js
     refreshPoIhds(); // from now on, a new day re-works the IHDs from the PO ETAs
@@ -58,6 +59,7 @@ async function bootApp() {
   initBannersView();
   initBannerForm();
   initMailchimp();
+  initGoogle();
   initMagento();
   initMgPhotos();
   initMgGroupOrder();
@@ -72,7 +74,7 @@ async function bootApp() {
   initPurchaseOrders();
   initPoDetail();
   initEmailView();
-  initProductionImport();
+  initProductionSync();
   initN41Import();
   initStylePane();
   initExports();

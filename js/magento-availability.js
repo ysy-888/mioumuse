@@ -121,10 +121,11 @@ function saveMgIndexCache(rows) {
 }
 
 async function loadMgIndex({ force = false } = {}) {
-  if (mgIndexLoading && !force) return mgIndexLoading;
+  if (mgIndexLoading && (!force || getBackgroundTask("mg-catalog-index"))) return mgIndexLoading;
   // Last time's answer first, if the page has none yet.
   restoreMgIndexCache();
   mgIndexLoading = (async () => {
+    const task = startBackgroundTask({ key: "mg-catalog-index", title: "Checking Magento catalog availability", category: "inventory", toast: false });
     try {
       const res = await callMagento("catalogIndex");
       mgIndex = mgIndexFromRows(res?.products);
@@ -139,9 +140,10 @@ async function loadMgIndex({ force = false } = {}) {
       }
       if (mgFlaggedOnly) await loadMagentoProducts();
       loadMgCatalogSalable();
+      task?.finish({ msg: `Magento catalog checked: ${mgIndex.size.toLocaleString()} products` });
     } catch (err) {
       mgIndexError = err.message || "Couldn't check availability.";
-      showIndicator(`Availability can't be checked: ${mgIndexError}`, "error");
+      task?.finish({ msg: `Availability can't be checked: ${mgIndexError}`, type: "error" });
       // A filter by it can't work now — drop it rather than show nothing.
       if (mgAvailFilter) {
         mgAvailFilter = "";
@@ -165,23 +167,35 @@ async function loadMgCatalogSalable() {
   const batches = [];
   for (let i = 0; i < skus.length; i += MG_SALABLE_BATCH) batches.push(skus.slice(i, i + MG_SALABLE_BATCH));
   let stopped = false;
+  let problemText = "";
+  let completed = 0;
+  const task = startBackgroundTask({ key: `mg-stock-check:${run}`, title: "Checking Magento salable quantities", category: "inventory", total: skus.length, toast: false });
   const worker = async () => {
     while (batches.length && !stopped && run === mgCatalogSalableRun) {
       try {
-        const { quantities, problem } = await callMagento("salableQty", { skus: batches.shift() });
+        const batch = batches.shift();
+        const { quantities, problem } = await callMagento("salableQty", { skus: batch });
+        completed += batch.length;
+        task?.update({ completed });
         Object.entries(quantities).forEach(([sku, value]) => mgSalable.set(sku, value));
         if (problem) {
           stopped = true;
+          problemText = problem;
           warnMgSalable(problem);
         }
-      } catch {
+      } catch (err) {
+        problemText = err.message || "Stock quantities could not be checked.";
         stopped = true; // Qty stands in
       }
       if (!mgAvailFilter && run === mgCatalogSalableRun) refreshMgAvailability();
     }
   };
   await Promise.all(Array.from({ length: MG_SALABLE_CALLS }, worker));
-  if (run !== mgCatalogSalableRun || stopped) return;
+  if (run !== mgCatalogSalableRun || stopped) {
+    task?.finish({ msg: stopped ? problemText : "Stock check replaced by a newer check", type: stopped ? "error" : "success" });
+    return;
+  }
+  task?.finish({ msg: `Magento salable quantities checked: ${completed.toLocaleString()} products` });
   try {
     localStorage.setItem(MG_SALABLE_CACHE_KEY, JSON.stringify([...mgSalable]));
   } catch {

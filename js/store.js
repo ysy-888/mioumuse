@@ -1262,8 +1262,19 @@ function numOrNull(v) {
   return v === null || v === undefined || v === "" || isNaN(Number(v)) ? null : Number(v);
 }
 
+/** The best sample the colour has — TOP, then SHOW, then PP — "" with none. */
+function bestSampleStatus(style) {
+  return SAMPLE_STATUS_KEYS.find(k => hasSample(style, k)) ?? "";
+}
+
+/** The sample status is always the best sample it has (blank only when it has none). */
+function withSampleStatus(style) {
+  style.sampleStatus = bestSampleStatus(style);
+  return style;
+}
+
 function styleRowToStyle(row) {
-  return {
+  return withSampleStatus({
     styleNo: String(row.style_no ?? ""),
     color: String(row.color ?? ""),
     status: String(row.n41_status ?? ""),
@@ -1305,7 +1316,7 @@ function styleRowToStyle(row) {
     n41Id: row.n41_id == null ? "" : String(row.n41_id),
     updatedAt: String(row.updated_at ?? ""),
     deletedAt: String(row.deleted_at ?? ""),
-  };
+  });
 }
 
 /**
@@ -1600,8 +1611,8 @@ async function setStyleSampleStatus(styleNo, color, status) {
 }
 
 /**
- * Set which samples a colour has: { ppSamples (0–3), topSample }. If its
- * sample status was one it no longer has, the status is cleared with it.
+ * Set which samples a colour has: { ppSamples (0–3), topSample }. The status
+ * follows: always the best sample it has, blank only when none are left.
  */
 async function setStyleSamples(styleNo, color, { ppSamples, topSample }) {
   const style = findStyle(styleNo, color);
@@ -1611,40 +1622,50 @@ async function setStyleSamples(styleNo, color, { ppSamples, topSample }) {
     ppSamples: Math.max(0, Math.min(3, Number(ppSamples ?? style.ppSamples) || 0)),
     topSample: Boolean(topSample ?? style.topSample),
   };
-  const keepStatus = !style.sampleStatus || !hasSample(style, style.sampleStatus) || hasSample(next, style.sampleStatus);
-  const update = { pp_samples: next.ppSamples, top_sample: next.topSample };
-  if (!keepStatus) update.sample_status = "";
+  const status = bestSampleStatus(next);
+  const update = { pp_samples: next.ppSamples, top_sample: next.topSample, sample_status: status };
   throwIfError(await requireClient().from("styles").update(update)
     .eq("style_no", style.styleNo).eq("color", style.color));
   style.ppSamples = next.ppSamples;
   style.topSample = next.topSample;
-  if (!keepStatus) style.sampleStatus = "";
+  style.sampleStatus = status;
   return style;
 }
 
 /**
- * Save TOP dates from the production sheet: [{ styleNo, color, topDate, topPo }],
- * each an existing style. Those columns are sent, the TOP sample ticked and
- * the sample status set to TOP — nothing else changes.
+ * Save the production sheet's samples (js/production-sync.js), the sheet
+ * deciding: [{ styleNo, color, ppSamples, topSample, topDate, topPo }], each
+ * an existing style. PP count, TOP, its date / PO (cleared with TOP) and the
+ * sample status that follows from them — nothing else changes.
  */
-async function saveStyleTops(tops, onProgress) {
+async function saveStyleSampleFlags(list) {
   const BATCH = 500;
   const client = requireClient();
-  for (let i = 0; i < tops.length; i += BATCH) {
-    const batch = tops.slice(i, i + BATCH);
-    const res = await client.from("styles").upsert(
-      batch.map(t => ({ style_no: t.styleNo, color: t.color, top_date: t.topDate, top_po: t.topPo, top_sample: true, sample_status: "top" })),
-      { onConflict: "user_id,style_no,color" },
-    );
-    if (res.error && /top_(date|po)/.test(res.error.message ?? "")) {
-      throw new Error("TOP needs the top_date and top_po columns. Run the styles SQL in supabase-schema.sql first.");
-    }
-    throwIfError(res);
-    batch.forEach(t => {
+  for (let i = 0; i < list.length; i += BATCH) {
+    const rows = list.slice(i, i + BATCH).map(t => {
       const style = findStyle(t.styleNo, t.color);
-      if (style) { style.topDate = t.topDate; style.topPo = t.topPo; style.topSample = true; style.sampleStatus = "top"; }
+      const next = withSampleStatus({
+        ...style,
+        ppSamples: Math.max(0, Math.min(3, Number(t.ppSamples) || 0)),
+        topSample: Boolean(t.topSample),
+        topDate: t.topSample ? (t.topDate || style?.topDate || "") : "",
+        topPo: t.topSample ? (t.topPo || style?.topPo || "") : "",
+      });
+      return { style, next };
     });
-    onProgress?.(Math.min(i + BATCH, tops.length), tops.length);
+    throwIfError(await client.from("styles").upsert(
+      rows.map(({ next }) => ({
+        style_no: next.styleNo, color: next.color,
+        pp_samples: next.ppSamples, top_sample: next.topSample,
+        top_date: next.topDate, top_po: next.topPo, // text, "" for none
+        sample_status: next.sampleStatus,
+      })),
+      { onConflict: "user_id,style_no,color" },
+    ));
+    rows.forEach(({ style, next }) => {
+      if (!style) return;
+      Object.assign(style, { ppSamples: next.ppSamples, topSample: next.topSample, topDate: next.topDate, topPo: next.topPo, sampleStatus: next.sampleStatus });
+    });
   }
 }
 

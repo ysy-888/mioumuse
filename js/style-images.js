@@ -168,6 +168,7 @@ async function scanStyleImageFolder(root) {
         seen += 1;
         if (seen % 250 === 0) {
           styleImageScanProgress = seen;
+          getBackgroundTask("style-image-scan")?.update({ msg: `Scanning model photo folder: ${seen.toLocaleString()} files checked` });
           renderStyleImageStatus();
         }
         const parsed = parseStyleImageName(name);
@@ -224,7 +225,8 @@ function buildStyleImageIndex(entries) {
 
 /** Re-read the folder's file names, then refresh whatever shows photos. */
 async function rescanStyleImages() {
-  if (!styleImageRoot) return;
+  if (!styleImageRoot || getBackgroundTask("style-image-scan")) return;
+  const task = startBackgroundTask({ key: "style-image-scan", title: "Scanning model photo folder", category: "inventory", toast: false });
   styleImageState = "scanning";
   styleImageScanProgress = 0;
   renderStyleImageStatus();
@@ -234,10 +236,11 @@ async function rescanStyleImages() {
     styleImageMeta = { folderName: styleImageRoot.name, fileCount: entries.length, scannedAt: new Date().toISOString() };
     await idbSet("index", { meta: styleImageMeta, entries });
     styleImageState = "ready";
+    task?.finish({ msg: `Model photo scan complete: ${entries.length.toLocaleString()} images` });
   } catch (err) {
+    task?.finish({ msg: `Couldn't read the image folder: ${err.message}`, type: "error", toast: true });
     // Usually the server went away or permission was withdrawn.
     styleImageState = (await styleImageRoot.queryPermission?.({ mode: "read" })) === "granted" ? "ready" : "needs-permission";
-    showIndicator(`Couldn't read the image folder: ${err.message}`, "error");
   }
   clearStyleThumbCache();
   renderStyleImageStatus();

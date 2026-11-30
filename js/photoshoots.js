@@ -399,6 +399,8 @@ const NEED_SORT_COLUMNS = {
   ihd: r => ihdSortValue(findStyle(r.styleNo, r.color)),
   // To decide, then Photoshoot by shoot date (not scheduled last), then CG.
   shoot: r => (!r.method ? "0" : r.method === "photoshoot" ? `1${r.nextDate || "9999"}` : "2"),
+  // TOP, SHOW, PP; none last.
+  sample: r => { const i = SAMPLE_STATUS_KEYS.indexOf(findStyle(r.styleNo, r.color)?.sampleStatus ?? ""); return i < 0 ? "" : String(i); },
   added: r => r.addedAt,
 };
 
@@ -655,6 +657,7 @@ function renderNeedTable() {
     if (!columnFilterPasses("needTable", "n41", statusFilterKey(r.n41))) return false;
     if (!columnFilterPasses("needTable", "type", r.type || BLANK_FILTER_LABEL)) return false;
     if (!columnFilterPasses("needTable", "available", monthFilterKey(r.availableDate))) return false;
+    if (!columnFilterPasses("needTable", "sample", needSampleKey(r))) return false;
     if (!q) return true;
     return `${r.styleNo} ${r.color} ${r.description} ${r.category} ${r.season} ${getShootReasonLabel(r.type)} ${getShootMethodLabel(r.method)} ${r.notes}`.toLowerCase().includes(q);
   });
@@ -750,7 +753,9 @@ function renderNeedTable() {
           }
           break;
         }
-        case "shoot": td.appendChild(createStyleShootCell(findStyle(r.styleNo, r.color) ?? { styleNo: r.styleNo, color: r.color, status: r.n41 }, { editSample: true })); break;
+        case "shoot": td.appendChild(createStyleShootCell(findStyle(r.styleNo, r.color) ?? { styleNo: r.styleNo, color: r.color, status: r.n41 }, { sample: false })); break;
+        // The sample taken to the shoot (TOP / SHOW / PP), picked here.
+        case "sample": td.appendChild(createSampleStatusSelect({ styleNo: r.styleNo, color: r.color })); break;
         case "n41": td.appendChild(createStyleStatusPill(r.n41)); break;
         case "added": setDisplayText(td, r.addedAt ? formatLongDate(r.addedAt.slice(0, 10)) : EMPTY_DISPLAY); break;
         case "notes": {
@@ -783,6 +788,24 @@ function needTypeFilterOptions(rows) {
   return [...counts.keys()]
     .sort((a, b) => rank(a) - rank(b))
     .map(key => ({ key, label: key === BLANK_FILTER_LABEL ? "No type" : getShootReasonLabel(key), count: counts.get(key) }));
+}
+
+/** A Need to Shoot row's sample status key, BLANK_FILTER_LABEL for none. */
+function needSampleKey(r) {
+  return findStyle(r.styleNo, r.color)?.sampleStatus || BLANK_FILTER_LABEL;
+}
+
+/** Sample header filter: the statuses on the list, TOP / SHOW / PP order, then none. */
+function needSampleFilterOptions(rows) {
+  const counts = new Map();
+  rows.forEach(r => {
+    const key = needSampleKey(r);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  });
+  const rank = key => (key === BLANK_FILTER_LABEL ? SAMPLE_STATUS_KEYS.length : SAMPLE_STATUS_KEYS.indexOf(key));
+  return [...counts.keys()]
+    .sort((a, b) => rank(a) - rank(b))
+    .map(key => ({ key, label: key === BLANK_FILTER_LABEL ? "No sample" : getSampleStatusLabel(key), count: counts.get(key) }));
 }
 
 /** Available header filter: the months on the list (as the pills show them, JAN 27), oldest first, then none. */
@@ -1085,17 +1108,18 @@ function layoutShootColumns() {
     const span = (text, className = "") => Object.assign(document.createElement("span"), { textContent: text, className });
     const shoot = paneShootId && getPhotoshootById(paneShootId);
     const headOf = c => {
-      if (c !== "avail" || !shoot) return span(byCol.get(c).label, `shoot-head-${c}`);
-      // Available sorts the shoot (by Available, then IHD); the arrow shows when it's in that order.
-      const dir = shootAvailableSortDir(shoot);
+      if (!SHOOT_SORTS[c] || !shoot) return span(byCol.get(c).label, `shoot-head-${c}`);
+      // Available, Style, Sample and Type sort the shoot; the arrow shows when it's in that order.
+      const dir = shootSortDir(shoot, c);
+      const [order, reverse] = SHOOT_SORT_TITLES[c];
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "shoot-head-sort shoot-head-avail";
+      btn.className = `shoot-head-sort shoot-head-${c}`;
       btn.textContent = byCol.get(c).label;
       if (dir) btn.append(Object.assign(document.createElement("span"), { className: "shoot-head-arrow", textContent: dir > 0 ? "▲" : "▼" }));
-      btn.title = dir > 0 ? "Sorted by Available, then IHD (soonest first) — click for latest first"
-        : "Sort by Available, then IHD — style groups stay together";
-      btn.addEventListener("click", () => sortShootByAvailable(shoot.id));
+      btn.title = dir > 0 ? `Sorted by ${order} — click for ${reverse}`
+        : `Sort by ${order} — style groups stay together`;
+      btn.addEventListener("click", () => sortShootBy(shoot.id, c));
       return btn;
     };
     head.replaceChildren(
@@ -1469,23 +1493,57 @@ function moveShootBlock(shootId, from, to) {
 }
 
 /**
- * The shoot's styles sorted by Available, then IHD (`dir` 1 soonest first,
- * -1 latest first), as Need to Shoot sorts by default. Groups stay whole:
- * a group goes by its soonest Available and IHD, and inside it each colour's
- * set (or style) is sorted the same way. No Available goes last, and in a
- * month no IHD goes after the dated ones — either way round.
+ * What each sortable heading sorts a list of a shoot's styles by: sort keys,
+ * compared in turn (blanks last either way). A group goes by its best
+ * value (soonest date, best sample, first type), its first Style #.
  */
-function sortedShootStyles(shoot, dir = 1) {
-  const keyOf = list => {
+const SHOOT_SORTS = {
+  // Available, then IHD — as Need to Shoot sorts by default. In a month, no
+  // IHD goes after the dated ones.
+  avail: list => {
     const styles = list.map(s => findStyle(s.styleNo, s.color));
     const soonest = values => values.filter(Boolean).sort()[0] ?? "";
-    return {
-      avail: soonest(styles.map(st => /^\d{4}-\d{2}/.exec(String(st?.availableDate ?? ""))?.[0] ?? "")),
-      ihd: soonest(styles.map(ihdSortValue)),
-    };
+    return [
+      soonest(styles.map(st => /^\d{4}-\d{2}/.exec(String(st?.availableDate ?? ""))?.[0] ?? "")),
+      soonest(styles.map(ihdSortValue)),
+    ];
+  },
+  // Style #, then Color.
+  style: list => [list[0].styleNo, list[0].color],
+  // TOP, SHOW, PP, then none — then Style #.
+  sample: list => [shootBestRank(list, s => SAMPLE_STATUS_KEYS.indexOf(findStyle(s.styleNo, s.color)?.sampleStatus ?? "")), list[0].styleNo, list[0].color],
+  // New Style, New Color, Recut, Reshoot, then none — then Style #.
+  type: list => [shootBestRank(list, s => SHOOT_REASON_KEYS.indexOf(getShootType(s.styleNo, s.color))), list[0].styleNo, list[0].color],
+};
+
+/** The best (lowest) rank in the list as a sort key, "" when none has one. */
+function shootBestRank(list, rankOf) {
+  const ranks = list.map(rankOf).filter(i => i >= 0);
+  return ranks.length ? String(Math.min(...ranks)) : "";
+}
+
+/** The heading's wording on its button: what clicking does. */
+const SHOOT_SORT_TITLES = {
+  avail: ["Available, then IHD (soonest first)", "latest first"],
+  style: ["Style #, then Color (A–Z)", "Z–A"],
+  sample: ["Sample (TOP, SHOW, PP, none)", "the other way round"],
+  type: ["Type (New Style, New Color, Recut, Reshoot)", "the other way round"],
+};
+
+/**
+ * The shoot's styles sorted by a heading (SHOOT_SORTS), `dir` 1 or -1.
+ * Groups stay whole: a group goes by its key, and inside it each colour's
+ * set (or style) is sorted the same way; ties keep their order.
+ */
+function sortedShootStyles(shoot, dir = 1, by = "avail") {
+  const keyOf = SHOOT_SORTS[by];
+  const compare = (a, b) => {
+    for (let k = 0; k < a.key.length; k++) {
+      const c = compareSortValues(a.key[k], b.key[k], dir);
+      if (c) return c;
+    }
+    return 0;
   };
-  const compare = (a, b) => compareSortValues(a.key.avail, b.key.avail, dir) ||
-    compareSortValues(a.key.ihd, b.key.ihd, dir);
   const sortList = (items, flatOf) => items
     .map((item, i) => ({ item, i, key: keyOf(flatOf(item)) }))
     .sort((a, b) => compare(a, b) || a.i - b.i)
@@ -1493,21 +1551,21 @@ function sortedShootStyles(shoot, dir = 1) {
   return sortList(getShootBlocks(shoot).map(block => sortList(block, set => set)), block => block.flat()).flat(2);
 }
 
-/** Available heading: sort the shoot by Available, then IHD — soonest first, or latest first when it already is. */
-function sortShootByAvailable(shootId) {
+/** A sortable heading: sort the shoot by it — or the other way round when it already is. */
+function sortShootBy(shootId, by) {
   const shoot = getPhotoshootById(shootId);
   if (!shoot || shoot.styles.length < 2) return;
   const same = list => list.every((s, i) => s === shoot.styles[i]);
-  const asc = sortedShootStyles(shoot, 1);
-  const styles = same(asc) ? sortedShootStyles(shoot, -1) : asc;
+  const asc = sortedShootStyles(shoot, 1, by);
+  const styles = same(asc) ? sortedShootStyles(shoot, -1, by) : asc;
   if (same(styles)) return;
   setShootOrder(shoot, styles);
 }
 
-/** Whether the shoot is in Available order: 1 soonest first, -1 latest first, 0 neither. */
-function shootAvailableSortDir(shoot) {
+/** Whether the shoot is in a heading's order: 1 that way, -1 the other way round, 0 neither. */
+function shootSortDir(shoot, by) {
   const same = list => list.every((s, i) => s === shoot.styles[i]);
-  return shoot.styles.length < 2 ? 0 : same(sortedShootStyles(shoot, 1)) ? 1 : same(sortedShootStyles(shoot, -1)) ? -1 : 0;
+  return shoot.styles.length < 2 ? 0 : same(sortedShootStyles(shoot, 1, by)) ? 1 : same(sortedShootStyles(shoot, -1, by)) ? -1 : 0;
 }
 
 /** A row's ↑ / ↓ buttons: swap its block with the one above / below. */
@@ -1702,6 +1760,10 @@ function initPhotoshoots() {
   });
   initColumnFilter("needTable", "available", {
     options: () => needAvailableFilterOptions(buildNeedRows()),
+    onChange: renderNeedTable,
+  });
+  initColumnFilter("needTable", "sample", {
+    options: () => needSampleFilterOptions(buildNeedRows()),
     onChange: renderNeedTable,
   });
   initColumnFilter("needTable", "n41", {

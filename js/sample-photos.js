@@ -68,15 +68,17 @@ function setSamplePhotoFiles(files) {
 }
 
 async function rescanSamplePhotos() {
-  if (!samplePhotoRoot) return;
+  if (!samplePhotoRoot || getBackgroundTask("sample-photo-scan")) return;
+  const task = startBackgroundTask({ key: "sample-photo-scan", title: "Scanning sample photo folder", category: "inventory", toast: false });
   samplePhotoState = "scanning";
   try {
     setSamplePhotoFiles(await scanSamplePhotoFolder(samplePhotoRoot));
     await idbSet("sampleFiles", samplePhotoFiles);
     samplePhotoState = "ready";
+    task?.finish({ msg: `Sample photo scan complete: ${samplePhotoFiles.length.toLocaleString()} images` });
   } catch (err) {
+    task?.finish({ msg: `Couldn't read the sample photo folder: ${err.message}`, type: "error", toast: true });
     samplePhotoState = (await samplePhotoRoot.queryPermission?.({ mode: "readwrite" })) === "granted" ? "ready" : "needs-permission";
-    showIndicator(`Couldn't read the sample photo folder: ${err.message}`, "error");
   }
   clearSampleThumbCache();
   refreshSamplePhotoViews();

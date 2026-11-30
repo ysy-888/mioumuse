@@ -23,6 +23,15 @@ function scopedStorageKey(base) {
 const SUPABASE_URL = "https://anzrcautqhbxdyobdyxp.supabase.co";
 const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFuenJjYXV0cWhieGR5b2JkeXhwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTE0NjAzNTMsImV4cCI6MjEwNzAzNjM1M30.np3cwEcYoy44f6nwqgUsuTiCxe01T_mJzl3H2BgVDvA";
 
+// ── Production sheet (Google) ────────────────────────────────────────────────
+
+/**
+ * The production / sample sheet the app reads by itself once Google is
+ * connected (js/production-sync.js): PP and TOP for each colour, from the
+ * month tabs.
+ */
+const PRODUCTION_SHEET_URL = "https://docs.google.com/spreadsheets/d/1EnjduI_QZEDP85YqfQ0MTBj1F6su-d0yQcKKk1RYp_E/edit";
+
 // ── Trade shows ──────────────────────────────────────────────────────────────
 
 /**

@@ -343,6 +343,7 @@ function describeMgReconcileResults(results) {
 }
 
 async function reconcileMgClosedOrders(orders) {
+  if (getBackgroundTask("mg-reconcile-orders")) return;
   if (!orders.length || !confirm([
     `Cancel uninvoiced items and record missing shipments on ${orders.length.toLocaleString()} Magento orders marked Closed in the imported N41 report?`,
     "This includes all pages, regardless of the current search or filters.",
@@ -350,16 +351,20 @@ async function reconcileMgClosedOrders(orders) {
     "Already Available products with enough stock are left unchanged. Only products needing preparation are enabled/restocked (Simple Qty 99), and linked Grouped products are updated only when needed. Product changes remain if shipment creation fails.",
     "The imported status is used, including orders closed through consolidation. This cannot be undone through the app.",
   ].join("\n\n"))) return;
+  const task = startBackgroundTask({ key: "mg-reconcile-orders", title: "Canceling and shipping N41-closed orders", category: "orders", total: orders.length });
+  if (!task) return;
   const results = [];
   let stopped = "";
   mgReconcileProgress = `Processing 0 / ${orders.length.toLocaleString()}`;
   const availableSkus = mgShipmentAvailableSkus();
   syncMgN41FlaggedButton();
-  notify({ msg: `Processing ${orders.length.toLocaleString()} N41-closed orders in the background. You can use other app pages; keep this browser tab open. You'll be notified when finished.`, category: "orders" });
+
   try {
     for (let i = 0; i < orders.length; i += 1) {
       const res = await callMagento("reconcileClosedOrders", { ids: orders.slice(i, i + 1).map(o => o.id), availableSkus });
-      results.push(...(res?.results ?? []));
+      if (!res?.results?.length) throw new Error("No processing result returned. Refresh the order before retrying.");
+      results.push(...res.results);
+      task.update({ completed: results.length });
       mgReconcileProgress = `Processing ${results.length.toLocaleString()} / ${orders.length.toLocaleString()}`;
       syncMgN41FlaggedButton();
     }
@@ -370,7 +375,7 @@ async function reconcileMgClosedOrders(orders) {
     syncMgN41FlaggedButton();
   }
   results.filter(r => r.ok).forEach(r => mgOrderSelected.delete(String(r.id)));
-  notify({ msg: ["Magento background processing finished.", describeMgReconcileResults(results), stopped].filter(Boolean).join(" "), type: stopped || results.some(r => !r.ok) ? "error" : "success", category: "orders" });
+  task.finish({ msg: ["Magento background processing finished.", describeMgReconcileResults(results), stopped].filter(Boolean).join(" "), type: stopped || results.some(r => !r.ok) ? "error" : "success" });
   await loadMgOpenOrders();
   syncMgN41FlaggedButton();
   if (getCurrentAppView() === "magento" && mgSubview === "orders") {
@@ -380,29 +385,37 @@ async function reconcileMgClosedOrders(orders) {
 }
 
 async function cancelMgOrders(orders) {
+  if (mgShippingOrders.size || mgCancelingOrders.size || getBackgroundTask("mg-cancel-orders")) return;
   if (!orders.length || !confirm(describeMgCancelConfirm(orders))) return;
   const results = [];
   let stopped = "";
-  setAppLoading(true, "Canceling on Magento…");
+  const task = startBackgroundTask({ key: "mg-cancel-orders", title: "Canceling Magento orders", category: "orders", total: orders.length });
+  if (!task) return;
+  orders.forEach(o => mgCancelingOrders.add(String(o.id)));
+  syncMgN41FlaggedButton();
   try {
     for (let i = 0; i < orders.length; i += MG_CANCEL_BATCH) {
       const res = await callMagento("cancelOrders", { ids: orders.slice(i, i + MG_CANCEL_BATCH).map(o => o.id) });
-      results.push(...(res?.results ?? []));
-      setAppLoading(true, `Canceling on Magento… ${results.length.toLocaleString()} of ${orders.length.toLocaleString()}`);
+      if (!res?.results?.length) throw new Error("No cancellation results returned. Refresh before retrying.");
+      results.push(...res.results);
+      task.update({ completed: results.length });
     }
   } catch (err) {
     stopped = err.message || "Couldn't cancel on Magento.";
   } finally {
-    setAppLoading(false);
+    orders.forEach(o => mgCancelingOrders.delete(String(o.id)));
+    syncMgN41FlaggedButton();
   }
   // What didn't cancel stays ticked, to look at or try again.
   results.filter(r => r.ok).forEach(r => mgOrderSelected.delete(String(r.id)));
   const message = stopped || describeMgCancelResults(results);
-  showIndicator(message, stopped || results.some(r => !r.ok) ? "error" : "success");
+  task.finish({ msg: message, type: stopped || results.some(r => !r.ok) ? "error" : "success" });
   await loadMgOpenOrders();
   syncMgN41FlaggedButton();
-  loadMgSales("orders");
-  loadMgSalesFacets("orders");
+  if (getCurrentAppView() === "magento" && mgSubview === "orders") {
+    loadMgSales("orders");
+    loadMgSalesFacets("orders");
+  }
 }
 
 // ── The import ───────────────────────────────────────────────────────────────

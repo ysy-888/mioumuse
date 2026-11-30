@@ -746,6 +746,8 @@ async function cancelMgOrder(order) {
     items.map(i => `${i.sku}: ${mgOrderUninvoicedQty(i)}`).join("\n"),
     "Magento cancels every remaining cancellable quantity on this order. Invoiced quantities are kept. No shipment is created. This cannot be undone through the app.",
   ].join("\n\n"))) return;
+  const task = startBackgroundTask({ key: `mg-cancel-order:${id}`, title: `Canceling order #${order.number}`, category: "orders" });
+  if (!task) return;
   mgCancelingOrders.add(id);
   syncMgN41FlaggedButton();
   renderMgSalesPane();
@@ -753,7 +755,7 @@ async function cancelMgOrder(order) {
     const response = await callMagento("cancelOrders", { ids: [order.id] });
     const results = response?.results ?? [];
     if (!results.length) throw new Error("Magento didn't return a cancellation result. Refresh the order before retrying.");
-    notify({msg:describeMgCancelResults(results),type:results.every(r => r.ok)?"success":"error",category:"orders"});
+    task.finish({msg:describeMgCancelResults(results),type:results.every(r => r.ok)?"success":"error"});
     if (mgSalesPane?.kind === "orders" && String(mgSalesPane.id) === id) {
       const fresh = await callMagento("order", {id});
       if (mgSalesPane?.kind === "orders" && String(mgSalesPane.id) === id) mgSalesPane.data = fresh;
@@ -766,7 +768,7 @@ async function cancelMgOrder(order) {
       loadMgSalesFacets("orders");
     }
   } catch (err) {
-    notify({msg:`Order #${order.number}: ${err.message || "Couldn't cancel the order."} Refresh before retrying; Magento may have processed the cancellation.`,type:"error",category:"orders"});
+    task.finish({msg:`Order #${order.number}: ${err.message || "Couldn't cancel the order."} Refresh before retrying; Magento may have processed the cancellation.`,type:"error"});
   } finally {
     mgCancelingOrders.delete(id);
     syncMgN41FlaggedButton();
@@ -797,14 +799,16 @@ async function shipMgOrder(order) {
     "Then create the shipment for invoiced quantities not already shipped. Uninvoiced items are not canceled. Customer emails are off.",
     "Product changes remain in Magento, including if shipment creation fails. Shipment creation deducts its quantities from stock.",
   ].join("\n\n"))) return;
+  const task = startBackgroundTask({ key: `mg-ship-order:${id}`, title: `Preparing products and shipping order #${order.number}`, category: "orders" });
+  if (!task) return;
   mgShippingOrders.add(id);
   syncMgN41FlaggedButton();
   renderMgSalesPane();
-  notify({msg:`Preparing products and shipping order #${order.number} in the background…`,category:"orders"});
+
   try {
     const result = await callMagento("shipOrder", { id, availableSkus: mgShipmentAvailableSkus(items.map(i => i.sku)) });
     const changes = result.preparedProducts?.length ? ` Updated products: ${result.preparedProducts.join(", ")}.` : "";
-    notify({msg:result.ok ? result.shipmentId != null ? `Order #${order.number}: shipment ${result.shipmentId} created.${changes}` : `Order #${order.number}: no invoiced quantities remain to ship.${changes}` : `Order #${order.number}: ${result.error}.${changes}`,type:result.ok?"success":"error",category:"orders"});
+    task.finish({msg:result.ok ? result.shipmentId != null ? `Order #${order.number}: shipment ${result.shipmentId} created.${changes}` : `Order #${order.number}: no invoiced quantities remain to ship.${changes}` : `Order #${order.number}: ${result.error}.${changes}`,type:result.ok?"success":"error"});
     if (mgSalesPane?.kind === "orders" && String(mgSalesPane.id) === id) {
       const fresh = await callMagento("order", {id});
       if (mgSalesPane?.kind === "orders" && String(mgSalesPane.id) === id) mgSalesPane.data = fresh;
@@ -814,7 +818,7 @@ async function shipMgOrder(order) {
     loadMgOpenOrders().then(syncMgN41FlaggedButton);
     if (getCurrentAppView() === "magento" && mgSubview === "orders") loadMgSales("orders");
   } catch (err) {
-    notify({msg:`Order #${order.number}: ${err.message || "Couldn't create the shipment."} Some product changes may have completed; refresh before retrying.`,type:"error",category:"orders"});
+    task.finish({msg:`Order #${order.number}: ${err.message || "Couldn't create the shipment."} Some product changes may have completed; refresh before retrying.`,type:"error"});
   } finally {
     mgShippingOrders.delete(id);
     syncMgN41FlaggedButton();
