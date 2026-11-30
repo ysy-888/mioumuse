@@ -371,7 +371,8 @@ function renderPoMonthList() {
 /**
  * Only a colour with no photos is suggested — the type it would go on Need
  * to Shoot as (its kind on this PO), "" when it isn't. Not one that's
- * already waiting, never shot, or CANCEL or INACTIVE in N41. Photos are only
+ * already waiting, on a planned or completed shoot, never shot, or CANCEL
+ * or INACTIVE in N41. Photos are only
  * known with the image folder linked, so without it nothing is suggested.
  */
 function suggestPoReason(group, style) {
@@ -380,6 +381,10 @@ function suggestPoReason(group, style) {
   if (poColorSkipsPhotos(style)) return "";
   const entry = getShootListEntry(style.styleNo, style.color);
   if (entry && !entry.shotShootId) return "";
+  const key = styleKey(style.styleNo, style.color);
+  if (getAllPhotoshoots().some(shoot =>
+    (shoot.status === "planned" || shoot.status === "complete") &&
+    shoot.styles.some(s => styleKey(s.styleNo, s.color) === key))) return "";
   return PO_KIND_SHOOT_TYPE[poColorKind(group, style)] ?? "newColor";
 }
 
