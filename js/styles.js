@@ -178,6 +178,24 @@ function styleSearchText(s) {
   return `${s.styleNo} ${s.color} ${s.description} ${s.category} ${s.season} ${s.status} ${formatMonYY(s.availableDate)} ${formatMonYY(s.availableDate).replace(" ", "")} ${s.memo ?? ""} ${s.notes ?? ""}`.toLowerCase();
 }
 
+/**
+ * A small pill with how many colours the style comes in (Cancelled on N41
+ * not counted) — beside the Color on Photoshoots, Need to Shoot and the style
+ * pane. null when the Style # isn't in the database.
+ */
+function createColorCountBadge(styleNo) {
+  const all = getStyleColors(styleNo);
+  if (!all.length) return null;
+  const count = getLiveColorCount(styleNo);
+  const cancelled = all.length - count;
+  const badge = document.createElement("span");
+  badge.className = "color-count";
+  badge.append(Object.assign(document.createElement("i"), { ariaHidden: "true" }), String(count));
+  badge.title = `${count} colour${count === 1 ? "" : "s"}${cancelled ? ` (${cancelled} Cancelled on N41 not counted)` : ""}`;
+  badge.setAttribute("aria-label", badge.title);
+  return badge;
+}
+
 /** Statuses the No photos button leaves out (CANCEL also covers CANCELLED…). */
 const NO_PHOTOS_SKIP_STATUSES = ["COMPANY", "CANCEL", "INACTIVE"];
 

@@ -18,7 +18,7 @@
  */
 
 let needReasonFilter = "all";   // "all" | a type (SHOOT_REASONS key)
-let shootFilter = "planned";    // "planned" | "complete" | "all"
+let shootFilter = "all";        // "all" | "planned" | "complete"
 let needSelectedKeys = new Set();
 let filteredNeedRows = [];
 let needPage = 1;
@@ -268,19 +268,27 @@ function openShootMenu(anchor, styleNo, color, onDone) {
 
   const showShoots = () => {
     const planned = getAllPhotoshoots().filter(s => s.status === "planned").sort((a, b) => a.date.localeCompare(b.date));
-    const inShoots = new Set(getPlannedShootsFor(styleNo, color).map(s => s.id));
-    menu.replaceChildren(
-      Object.assign(document.createElement("div"), { className: "shoot-menu-heading", textContent: "Add to Photoshoot" }),
-      ...planned.map(s => item(`${formatShootDateShort(s.date)} · ${getPhotoshootTitle(s)}`, async () => {
+    const complete = getRecentCompleteShoots();
+    const key = styleKey(styleNo, color);
+    const shootItem = s => {
+      const already = s.styles.some(x => styleKey(x.styleNo, x.color) === key);
+      return item(`${formatShootDateShort(s.date)} · ${getPhotoshootTitle(s)}`, async () => {
         closeShootMenu();
+        if (!confirmAddToCompleteShoot(s, 1)) return;
         try {
           await addStylesToPhotoshoot(s.id, [style]);
-          showIndicator(`${styleNo} ${color} added to ${getPhotoshootTitle(s)} (${formatShootDate(s.date)})`, "success");
+          showIndicator(`${styleNo} ${color} added to ${getPhotoshootTitle(s)} (${formatShootDate(s.date)})${s.status === "complete" ? " — recorded as shot" : ""}`, "success");
         } catch (err) {
           showIndicator(err.message || "Couldn't add to the shoot.", "error");
         }
         onDone();
-      }, { sub: true, disabled: inShoots.has(s.id), title: inShoots.has(s.id) ? "Already in this shoot" : "" })),
+      }, { sub: true, disabled: already, title: already ? "Already in this shoot" : s.status === "complete" ? "Complete — it's recorded as shot in this shoot" : "" });
+    };
+    const heading = text => Object.assign(document.createElement("div"), { className: "shoot-menu-heading", textContent: text });
+    menu.replaceChildren(
+      heading("Add to Photoshoot"),
+      ...planned.map(shootItem),
+      ...(complete.length ? [heading("Complete — recorded as shot"), ...complete.map(shootItem)] : []),
       item("New photoshoot…", () => {
         closeShootMenu();
         openPhotoshootForm(null, [style]);
@@ -743,6 +751,20 @@ function renderNeedTable() {
           break;
         }
         case "type": td.appendChild(createShootTypePill(r.styleNo, r.color)); break;
+        case "color": {
+          // The Color, and how many colours the style comes in.
+          // The colour gets the "…" when it's long; the count always shows.
+          const wrap = document.createElement("div");
+          wrap.className = "need-color-cell";
+          const text = document.createElement("span");
+          mountSearchHighlightedText(text, r.color);
+          wrap.append(text);
+          const count = createColorCountBadge(r.styleNo);
+          if (count) wrap.append(count);
+          td.title = r.color;
+          td.append(wrap);
+          break;
+        }
         case "available": {
           // The month pill, and under it the IHD once it's confirmed (as on Styles and POs).
           const style = findStyle(r.styleNo, r.color);
@@ -888,29 +910,58 @@ function syncNeedSelectionUi() {
   const count = document.getElementById("needSelectionCount");
   if (count) count.textContent = `${needSelectedKeys.size.toLocaleString()} selected`;
 
-  // Existing planned shoots to add the selection to.
+  // Existing shoots to add the selection to: the planned ones, then the latest
+  // complete ones (styles added there are recorded as shot).
   const select = document.getElementById("needAddToShootSelect");
   if (select) {
     const planned = getAllPhotoshoots().filter(s => s.status === "planned").sort((a, b) => a.date.localeCompare(b.date));
+    const complete = getRecentCompleteShoots();
+    const option = s => new Option(`${formatShootDate(s.date)} · ${getPhotoshootTitle(s)} (${s.styles.length})`, s.id);
+    const group = (label, shoots) => {
+      const g = document.createElement("optgroup");
+      g.label = label;
+      g.append(...shoots.map(option));
+      return g;
+    };
     const current = select.value;
     select.replaceChildren(
-      new Option(planned.length ? "Add to shoot…" : "No planned shoots", ""),
-      ...planned.map(s => new Option(`${formatShootDate(s.date)} · ${getPhotoshootTitle(s)} (${s.styles.length})`, s.id)),
+      new Option(planned.length || complete.length ? "Add to shoot…" : "No shoots yet", ""),
+      ...(planned.length ? [group("Planned", planned)] : []),
+      ...(complete.length ? [group("Complete — recorded as shot", complete)] : []),
     );
-    select.value = planned.some(s => s.id === current) ? current : "";
-    select.disabled = planned.length === 0;
+    select.value = [...planned, ...complete].some(s => s.id === current) ? current : "";
+    select.disabled = planned.length + complete.length === 0;
   }
+}
+
+/** The latest complete shoots (newest first) — the ones offered to add styles to. */
+const RECENT_COMPLETE_SHOOTS = 5;
+function getRecentCompleteShoots() {
+  return getAllPhotoshoots().filter(s => s.status === "complete")
+    .sort((a, b) => b.date.localeCompare(a.date))
+    .slice(0, RECENT_COMPLETE_SHOOTS);
+}
+
+/** Adding to a complete shoot records them as shot: say so first. */
+function confirmAddToCompleteShoot(shoot, count) {
+  return shoot.status !== "complete" || confirm(`Add ${count === 1 ? "it" : `these ${count}`} to ${getPhotoshootTitle(shoot)} (${formatShootDate(shoot.date)})? That shoot is complete, so ${count === 1 ? "it's" : "they're"} recorded as shot and leave${count === 1 ? "s" : ""} Need to Shoot.`);
 }
 
 async function addNeedSelectionToShoot(shootId) {
   const styles = getSelectedNeedStyles();
   if (!shootId || !styles.length) return;
+  const target = getPhotoshootById(shootId);
+  if (!target || !confirmAddToCompleteShoot(target, styles.length)) {
+    const select = document.getElementById("needAddToShootSelect");
+    if (select) select.value = ""; // back to "Add to shoot…"
+    return;
+  }
   try {
     const added = await addStylesToPhotoshoot(shootId, styles);
     const shoot = getPhotoshootById(shootId);
     needSelectedKeys = new Set();
     refreshPhotoshootViews();
-    showIndicator(`${added} added to ${getPhotoshootTitle(shoot)} (${formatShootDate(shoot.date)})`, "success");
+    showIndicator(`${added} added to ${getPhotoshootTitle(shoot)} (${formatShootDate(shoot.date)})${shoot.status === "complete" ? " — recorded as shot" : ""}`, "success");
   } catch (err) {
     showIndicator(err.message || "Couldn't add to the shoot.", "error");
   }
@@ -1357,9 +1408,11 @@ function createShootStyleRow(shoot, s, index, block, blockCount, { inSet = false
   const name = cell("shoot-style-name");
   const no = document.createElement("strong");
   mountSearchHighlightedText(no, s.styleNo);
-  const col = document.createElement("span");
-  mountSearchHighlightedText(col, s.color);
+  const col = createShootColorSelect(shoot, s) ?? document.createElement("span");
+  if (col.tagName === "SPAN") mountSearchHighlightedText(col, s.color);
   name.append(no, col);
+  const colorCount = createColorCountBadge(s.styleNo);
+  if (colorCount) name.append(colorCount);
   name.title = `${s.styleNo} · ${s.color}`;
   if (inSet) name.appendChild(createSetTag(s.styleNo, s.color));
   // A set's pieces: this row's part of the [ joining their Style #s, in the
@@ -1410,16 +1463,17 @@ function createShootStyleRow(shoot, s, index, block, blockCount, { inSet = false
   shootPaneColumns.forEach(col => { if (cells[col]) row.appendChild(cells[col]()); });
 
   const end = cell("shoot-style-end");
-  if (shoot.status === "planned") {
-    const remove = document.createElement("button");
-    remove.type = "button";
-    remove.className = "btn-close";
-    remove.textContent = "✕";
-    remove.title = inSet ? "Remove the set from this shoot (stays on Need to Shoot)" : "Remove from this shoot (stays on Need to Shoot)";
-    remove.setAttribute("aria-label", `Remove ${s.styleNo} ${s.color} from this shoot`);
-    remove.addEventListener("click", () => removeStyleFromShoot(shoot.id, s));
-    end.appendChild(remove);
-  }
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.className = "btn-close";
+  remove.textContent = "✕";
+  const what = inSet ? "the set" : "it";
+  remove.title = shoot.status === "complete"
+    ? `Remove ${what} from this shoot — no longer recorded as shot, back on Need to Shoot`
+    : `Remove ${what} from this shoot (stays on Need to Shoot)`;
+  remove.setAttribute("aria-label", `Remove ${s.styleNo} ${s.color} from this shoot`);
+  remove.addEventListener("click", () => removeStyleFromShoot(shoot.id, s));
+  end.appendChild(remove);
   row.appendChild(end);
   return row;
 }
@@ -1721,11 +1775,61 @@ async function removeStyleFromShoot(id, style) {
   // A set leaves together.
   const key = styleSetKey(style.styleNo, style.color);
   const styles = key ? shoot.styles.filter(s => styleSetKey(s.styleNo, s.color) === key) : [style];
+  const names = styles.map(s => `${s.styleNo} ${s.color}`).join(", ");
+  if (shoot.status === "complete" && !confirm(`Remove ${names} from ${getPhotoshootTitle(shoot)}? ${styles.length === 1 ? "It's" : "They're"} no longer recorded as shot and go${styles.length === 1 ? "es" : ""} back on Need to Shoot.`)) return;
   try {
     await removeStylesFromPhotoshoot(id, styles);
     refreshPhotoshootViews();
+    if (shoot.status === "complete") showIndicator(`${names} removed from ${getPhotoshootTitle(shoot)} — back on Need to Shoot`, "success");
   } catch (err) {
     showIndicator(err.message || "Couldn't remove it from the shoot.", "error");
+  }
+}
+
+/**
+ * The Color beside a shoot row's Style #, as a dropdown of the style's other
+ * colours — picking one swaps it in, in the same place. Colours already in
+ * the shoot can't be picked. null when the style comes in one colour only.
+ */
+function createShootColorSelect(shoot, s) {
+  const colors = getStyleColors(s.styleNo).map(x => x.color);
+  if (!colors.some(c => c.toUpperCase() !== s.color.toUpperCase())) return null;
+  const inShoot = new Set(shoot.styles.map(x => styleKey(x.styleNo, x.color)));
+  const select = document.createElement("select");
+  select.className = "shoot-style-color";
+  select.title = "Swap for another colour of this style";
+  select.setAttribute("aria-label", `Colour of ${s.styleNo}`);
+  if (!colors.some(c => c.toUpperCase() === s.color.toUpperCase())) colors.unshift(s.color);
+  colors.forEach(c => {
+    const mine = c.toUpperCase() === s.color.toUpperCase();
+    const opt = new Option(mine || !inShoot.has(styleKey(s.styleNo, c)) ? c : `${c} (in this shoot)`, c, mine, mine);
+    opt.disabled = !mine && inShoot.has(styleKey(s.styleNo, c));
+    select.appendChild(opt);
+  });
+  // Choosing doesn't open the style's pane or start a drag.
+  ["click", "pointerdown"].forEach(t => select.addEventListener(t, e => e.stopPropagation()));
+  select.addEventListener("change", () => swapShootStyleColor(shoot.id, s, select.value, select));
+  return select;
+}
+
+async function swapShootStyleColor(id, style, toColor, select) {
+  const shoot = getPhotoshootById(id);
+  if (!shoot) return;
+  const setMates = styleSetKey(style.styleNo, style.color)
+    ? shoot.styles.filter(x => styleSetKey(x.styleNo, x.color) === styleSetKey(style.styleNo, style.color)).length > 1
+    : false;
+  const what = setMates ? `${style.styleNo}'s set` : style.styleNo;
+  if (shoot.status === "complete" && !confirm(`Swap ${what} ${style.color} for ${toColor} in ${getPhotoshootTitle(shoot)}? ${toColor} is recorded as shot instead, and ${style.color} goes back on Need to Shoot.`)) {
+    select.value = style.color;
+    return;
+  }
+  try {
+    const pairs = await swapPhotoshootStyleColor(id, style, toColor);
+    refreshPhotoshootViews();
+    showIndicator(`${pairs.map(p => `${p.from.styleNo} ${p.from.color} → ${p.to.color}`).join(", ")}`, "success");
+  } catch (err) {
+    select.value = style.color;
+    showIndicator(err.message || "Couldn't swap the colour.", "error");
   }
 }
 

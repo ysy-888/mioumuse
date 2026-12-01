@@ -227,6 +227,8 @@ function renderStylePaneHeader(style) {
   name.dataset.copyStyleNo = style.styleNo;
   name.title = "Right-click to copy the style number";
   const colors = getStyleColors(style.styleNo);
+  // How many colours it comes in (Cancelled on N41 not counted), after the colour.
+  const colorCount = createColorCountBadge(style.styleNo);
   if (colors.length < 2) {
     name.textContent = `${style.styleNo} · ${style.color}`;
     title.replaceChildren(name);
@@ -244,6 +246,7 @@ function renderStylePaneHeader(style) {
     pick.appendChild(select);
     title.replaceChildren(name, pick);
   }
+  if (colorCount) title.appendChild(colorCount);
   document.getElementById("stylePaneSubtitle").textContent = style.description || "";
 
   const status = (label, el) => {

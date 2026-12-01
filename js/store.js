@@ -1398,6 +1398,16 @@ function getStyleColors(styleNo) {
   return stylesByNo.get(String(styleNo ?? "").trim().toUpperCase()) ?? [];
 }
 
+/** An N41 status of CANCEL, CANCELLED, CANCELED… */
+function isCancelledStatus(status) {
+  return /^CANCEL/i.test(String(status ?? "").trim());
+}
+
+/** How many colours a Style # comes in, not counting ones Cancelled on N41. */
+function getLiveColorCount(styleNo) {
+  return getStyleColors(styleNo).filter(s => !isCancelledStatus(s.status)).length;
+}
+
 /** One Style # + Color, matched without regard to case. */
 function findStyle(styleNo, color) {
   const c = String(color ?? "").trim().toUpperCase();
@@ -2286,6 +2296,7 @@ async function updatePhotoshoot(id, patch) {
 async function addStylesToPhotoshoot(id, styles) {
   const shoot = getPhotoshootById(id);
   if (!shoot) throw new Error(`Photoshoot ${id} not found.`);
+  if (shoot.status === "complete") return addStylesToCompletePhotoshoot(shoot, styles);
   const before = shoot.styles.length;
   const shootable = withSetMates(styles, s => needsShoot(s.styleNo, s.color) && !getPlannedShootsFor(s.styleNo, s.color).length)
     .filter(s => !isNoShootStyle(s.styleNo, s.color));
@@ -2294,17 +2305,131 @@ async function addStylesToPhotoshoot(id, styles) {
 }
 
 /**
- * Take styles out of one planned shoot. They stay on Need to Shoot, undecided
- * again (unless another planned shoot still has them).
+ * Add styles to a shoot that's already complete — they were shot in it after
+ * all: each (with its set's pieces still waiting) is recorded as shot on the
+ * shoot's completion date, leaves Need to Shoot and any planned shoot.
+ * Returns how many were new to it.
+ */
+async function addStylesToCompletePhotoshoot(shoot, styles) {
+  const inShoot = new Set(shoot.styles.map(s => styleKey(s.styleNo, s.color)));
+  const added = withSetMates(styles, s => needsShoot(s.styleNo, s.color))
+    .filter(s => !isNoShootStyle(s.styleNo, s.color) && !inShoot.has(styleKey(s.styleNo, s.color)));
+  if (!added.length) return 0;
+  // Shot now, so not waiting in a planned shoot any more.
+  await removeFromPlannedShoots(added);
+  await recordShotInShoot(shoot, added, () => updatePhotoshoot(shoot.id, { styles: arrangeSets([...shoot.styles, ...added]) }));
+  return added.length;
+}
+
+/**
+ * `styles` were shot in complete `shoot`: into its Complete history on its
+ * completion date, `saveShoot` saves the shoot's list, then their Need to
+ * Shoot entries are marked shot in it.
+ */
+async function recordShotInShoot(shoot, styles, saveShoot) {
+  const shotAt = shoot.completedAt || new Date().toISOString();
+  await ensureOnShootList(styles);
+  // The Complete history first: if its table isn't there yet, nothing changes.
+  await insertStyleCompletions(styles.map(s => ({
+    id: newRecordId("sc"),
+    styleNo: s.styleNo,
+    color: s.color,
+    method: "photoshoot",
+    shootId: shoot.id,
+    reason: getShootType(s.styleNo, s.color),
+    completedAt: shotAt,
+  })));
+  await saveShoot();
+  await saveShootListEntries(styles.map(s => ({
+    ...shootList.get(styleKey(s.styleNo, s.color)),
+    method: "photoshoot",
+    shotShootId: shoot.id,
+    shotAt,
+  })));
+}
+
+/**
+ * Take styles out of a shoot. Planned: they stay on Need to Shoot, undecided
+ * again (unless another planned shoot still has them). Complete: they weren't
+ * shot in it after all — out of its Complete history, and back on Need to
+ * Shoot, undecided, unless something else marked them done since.
  */
 async function removeStylesFromPhotoshoot(id, styles) {
   const shoot = getPhotoshootById(id);
   if (!shoot) throw new Error(`Photoshoot ${id} not found.`);
   const keys = new Set(styles.map(s => styleKey(s.styleNo, s.color)));
+  if (shoot.status === "complete") await deleteShootCompletions(shoot, styles);
   await updatePhotoshoot(id, { styles: shoot.styles.filter(s => !keys.has(styleKey(s.styleNo, s.color))) });
-  const undecided = styles.map(s => shootList.get(styleKey(s.styleNo, s.color)))
+  await releaseShootStyles(shoot, styles);
+}
+
+/** Out of a complete shoot's Complete history: `styles` weren't shot in it after all. */
+async function deleteShootCompletions(shoot, styles) {
+  const keys = new Set(styles.map(s => styleKey(s.styleNo, s.color)));
+  const ids = styleCompletions
+    .filter(c => c.shootId === shoot.id && keys.has(styleKey(c.styleNo, c.color)))
+    .map(c => c.id);
+  if (!ids.length) return;
+  const res = await requireClient().from("style_completions").delete().in("id", ids);
+  if (res.error) throw completionsTableError(res.error);
+  styleCompletions = styleCompletions.filter(c => !ids.includes(c.id));
+}
+
+/**
+ * The Need to Shoot side of `styles` having left a shoot. Complete: back on
+ * the list, undecided, unless something else marked them done since.
+ * Planned: undecided again unless another planned shoot still has them.
+ */
+async function releaseShootStyles(shoot, styles) {
+  const entries = styles.map(s => shootList.get(styleKey(s.styleNo, s.color)));
+  if (shoot.status === "complete") {
+    const unshot = entries.filter(e => e && e.shotShootId === shoot.id);
+    if (unshot.length) await saveShootListEntries(unshot.map(e => ({ ...e, method: "", shotShootId: "", shotAt: "" })));
+    return;
+  }
+  const undecided = entries
     .filter(e => e && !e.shotShootId && e.method === "photoshoot" && !getPlannedShootsFor(e.styleNo, e.color).length);
   if (undecided.length) await saveShootListEntries(undecided.map(e => ({ ...e, method: "" })));
+}
+
+/**
+ * Swap a style in a shoot for another colour of it, in the same place — a
+ * set's pieces in that colour swap together (those that come in the new one).
+ * The new colour leaves any other planned shoot; the old one is released as if
+ * removed. In a complete shoot the new colour is recorded as shot instead.
+ * Returns the swapped [{ from, to }].
+ */
+async function swapPhotoshootStyleColor(id, style, toColor) {
+  const shoot = getPhotoshootById(id);
+  if (!shoot) throw new Error(`Photoshoot ${id} not found.`);
+  const setKey = styleSetKey(style.styleNo, style.color);
+  const ownKey = styleKey(style.styleNo, style.color);
+  const moving = shoot.styles.filter(s => setKey ? styleSetKey(s.styleNo, s.color) === setKey : styleKey(s.styleNo, s.color) === ownKey);
+  const pairs = moving
+    .map(s => ({ from: { styleNo: s.styleNo, color: s.color }, to: findStyle(s.styleNo, toColor) }))
+    .filter(p => p.to)
+    .map(p => ({ from: p.from, to: { styleNo: p.to.styleNo, color: p.to.color } }));
+  if (!pairs.length) throw new Error(`${style.styleNo} doesn't come in ${toColor}.`);
+  const inShoot = new Set(shoot.styles.map(s => styleKey(s.styleNo, s.color)));
+  const clash = pairs.find(p => inShoot.has(styleKey(p.to.styleNo, p.to.color)));
+  if (clash) throw new Error(`${clash.to.styleNo} ${clash.to.color} is already in this shoot.`);
+  const froms = pairs.map(p => p.from);
+  const tos = pairs.map(p => p.to);
+  const swap = new Map(pairs.map(p => [styleKey(p.from.styleNo, p.from.color), p.to]));
+  const styles = arrangeSets(shoot.styles.map(s => swap.get(styleKey(s.styleNo, s.color)) ?? s));
+  // In this shoot now, so out of any other planned one (before this one has them).
+  await removeFromPlannedShoots(tos);
+  if (shoot.status !== "complete") {
+    await updatePhotoshoot(id, { styles });
+    await releaseShootStyles(shoot, froms);
+    return pairs;
+  }
+  await recordShotInShoot(shoot, tos, async () => {
+    await deleteShootCompletions(shoot, froms);
+    await updatePhotoshoot(id, { styles });
+  });
+  await releaseShootStyles(shoot, froms);
+  return pairs;
 }
 
 /** Take styles out of every planned shoot they're in (CG, or back to undecided). */

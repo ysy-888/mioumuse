@@ -8715,7 +8715,24 @@ body:has(#stylePane:not([hidden])) #posTableWrap > .table-scroll-y { margin-righ
 .shoot-style-sample { display: flex; align-items: center; justify-content: center; }
 .shoot-head-sample { text-align: center; }
 /* The Color — not the SET pill, which looks as it does on Need to Shoot. */
-.shoot-style-name > span:not(.set-tag, .shoot-set-bracket) { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 13px; font-weight: 400; color: #6b7280; }
+.shoot-style-name > span:not(.set-tag, .shoot-set-bracket, .color-count) { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 13px; font-weight: 400; color: #6b7280; }
+/* When the style comes in other colours, the Color is a dropdown to swap it —
+   it reads like the plain text until hovered. */
+.shoot-style-color {
+  align-self: center;
+  min-width: 0;
+  max-width: 160px;
+  padding: 1px 18px 1px 4px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%239aa0a8' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E") no-repeat right 4px center;
+  appearance: none;
+  font: 400 13px var(--font);
+  color: #6b7280;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.shoot-style-color:hover, .shoot-style-color:focus-visible { border-color: #d4d8dd; background-color: #fff; color: var(--text); outline: none; }
 
 .shoot-style-desc,
 .shoot-style-cat {
@@ -12189,6 +12206,36 @@ td > .style-shoot-cell {
 .po-line[data-kind="other"] { background: #eef0f3; color: #4b5563; }
 
 /* A set: a small tag by the Style #, and its rows tinted and boxed in grey. */
+/* How many colours a style comes in: a tiny colour wheel and the count. */
+.color-count {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  align-self: center;
+  gap: 3px;
+  margin-left: 6px;
+  padding: 0 6px 0 4px;
+  border: 1px solid #e2e5e9;
+  border-radius: 999px;
+  background: #f6f7f9;
+  color: #4b5563;
+  font: 700 10.5px/16px var(--font);
+  font-variant-numeric: tabular-nums;
+  vertical-align: middle;
+  white-space: nowrap;
+  cursor: help;
+}
+.color-count i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: conic-gradient(#e5484d, #f5a524, #46a758, #3e63dd, #8e4ec6, #e5484d);
+}
+.need-color-cell { display: flex; align-items: center; min-width: 0; }
+.need-color-cell > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shoot-style-name .color-count,
+#stylePaneTitle .color-count { margin-left: 0; }
+
 .set-tag {
   display: inline-block;
   flex: 0 0 auto;

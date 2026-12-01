@@ -1371,7 +1371,7 @@ notes), be **added to a particular** planned shoot, or be **removed from the
 list** (which also takes them out of planned shoots).
 
 The **Photoshoots** page lists the shoots down the left (date as M/D, name,
-type and how many styles) under Planned / Complete / All and the search. The
+type and how many styles) under All (the default) / Planned / Complete and the search. The
 one picked fills the rest of the page; the first one listed is picked when
 you open the page. Its date, type, model (and when it was completed) are on
 the line under its name. Beside them, on the same row: its Planned / Complete
@@ -1399,7 +1399,24 @@ in that order, and goes once you move something by hand. Clicking a style's row 
 style pane on the right (the shoot moves over to make room, dropping
 Available, then Description, then Notes, when it gets narrow). The new order is saved with the shoot (the CSV and
 PDF follow it). The ✕ takes a style (or its set) out of the shoot: it stays on
-Need to Shoot, undecided again.
+Need to Shoot, undecided again. On a **complete** shoot the ✕ is there too
+(after a confirm): the style is no longer recorded as shot by it — out of its
+Complete history — and goes back on Need to Shoot, undecided. To add styles
+to a complete shoot, pick it under **Complete — recorded as shot** in Need to
+Shoot's **Add to shoot…** (ticked styles) or a style's **Add to Photoshoot ›**
+menu (the five latest complete shoots are offered): after a confirm, they're
+recorded as shot on the shoot's completion date and leave Need to Shoot and
+any planned shoot.
+When a style comes in other colours, its Color (beside the Style #) is a
+dropdown: picking another colour swaps it in, in the same place — a set's
+pieces in that colour swap together. Colours already in the shoot can't be
+picked. The new colour leaves any other planned shoot; the old one is released
+as if removed with ✕. On a complete shoot (after a confirm) the new colour is
+recorded as shot instead and the old one goes back on Need to Shoot.
+Beside the Color — in a shoot's list, on Need to Shoot and in the style pane's
+header — a small pill (a colour wheel and a number) says how many colours the
+style comes in, not counting ones Cancelled on N41 (the tooltip says how many
+were left out).
 Styles that weren't shot can be taken out before **Mark shoot complete** (in
 the shoot's ⋮ menu), which records every style left in it as shot. **Reopen
 shoot** (same menu) undoes that and
