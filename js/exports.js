@@ -70,7 +70,7 @@ const REPORT_CSS = `
   .meta div { display: flex; flex-direction: column; gap: 1px; }
   .meta b { font-size: 8.5px; letter-spacing: 0.06em; text-transform: uppercase; color: #8b929c; }
   .meta span { font-size: 11.5px; font-weight: 600; }
-  /* Quantities (a shoot's Styles, Outfits, sample statuses): one shaded box,
+  /* Quantities (a shoot's Colors, Outfits, Styles, sample statuses): one shaded box,
      each label over its number; the totals larger, a line before the rest. */
   .meta .meta-qty { flex-direction: row; align-items: flex-end; gap: 14px; padding: 4px 11px; border-radius: 6px; background: #eef0f3; }
   .meta-qty .qty { align-items: center; text-align: center; }
@@ -78,6 +78,13 @@ const REPORT_CSS = `
   .meta-qty .qty.total span { font-weight: 700; }
   .meta-qty .qty.total b { color: #4b5563; }
   .meta-qty .qty.total + .qty:not(.total) { padding-left: 14px; border-left: 1px solid #c9ced4; }
+  /* What a count is made of, under it: small white chips, an icon or label and a number. */
+  .meta .meta-breakdown { display: flex; gap: 6px; margin-top: 2px; }
+  /* Label and number on one baseline (CG lines up with its number; the camera sits on it). */
+  .meta .meta-chip { display: inline-block; white-space: nowrap; line-height: 1.2; }
+  .meta .meta-chip-label { display: inline; margin-right: 2px; font-size: 6.5px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: #6b7280; }
+  .meta .meta-chip-label .report-camera { width: 8px; height: 8px; vertical-align: -1px; }
+  .meta .meta-chip-value { font-size: 8px; font-weight: 700; color: #1a1a18; font-variant-numeric: tabular-nums; }
   .notes { margin: -4px 0 12px; padding: 8px 10px; background: #f7f7f8; border-radius: 6px; white-space: pre-wrap; }
   /* Borders don't collapse: when printed, collapsed borders of different
      widths meet unevenly (steps, slivers, a group's edge left on the wrong page). */
@@ -164,6 +171,7 @@ const REPORT_CSS = `
   tr.set-first td.style-no::before { top: 50%; bottom: -1px; border-top: 1.5px solid #b3b9c2; border-top-left-radius: 5px; }
   tr.set-mid td.style-no::before { top: -1px; bottom: -1px; }
   tr.set-last td.style-no::before { top: -1px; bottom: 50%; border-bottom: 1.5px solid #b3b9c2; border-bottom-left-radius: 5px; }
+  .color-count { display: inline-block; margin-left: 5px; padding: 0 5px; border: 1px solid #d4d8dd; border-radius: 8px; background: #f6f7f9; color: #4b5563; font-size: 7.5px; font-weight: 700; line-height: 11px; vertical-align: 1px; font-variant-numeric: tabular-nums; }
   .set-tag { display: inline-block; margin-left: 5px; padding: 0 4px; border-radius: 3px; background: #fbe5ee; color: #a3365f; font-size: 7.5px; font-weight: 700; letter-spacing: 0.06em; vertical-align: 1px; }
   header .meta { margin: 0; justify-content: end; grid-template-columns: none; grid-auto-flow: column; }
 `;
@@ -295,10 +303,15 @@ async function printReport({ fileTitle, title, titleLabel = "", subtitle = "", m
   }).join("");
 
   const generated = `${formatReportDate(todayYmd())} ${new Date().toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`;
-  // [label, value, { qty, total }]: a run of qty items shares one shaded box,
-  // its totals (Styles, Outfits) larger and set off from the rest by a line.
-  const metaItem = ([k, v, { qty = false, total = false } = {}]) =>
-    `<div${qty ? ` class="qty${total ? " total" : ""}"` : ""}><b>${escapeReportHtml(k)}</b><span>${escapeReportHtml(v)}</span></div>`;
+  // [label, value, { qty, total, breakdown }]: a run of qty items shares one
+  // shaded box, its totals (Colors, Outfits, Styles) larger and set off from
+  // the rest by a line. `breakdown` ([{ label, html?, value }]) puts small
+  // chips under the number — what it's made of (Need to Shoot's Colors:
+  // Shoot, CG, To decide); `html` stands in for the label (an icon).
+  const breakdownHtml = parts => `<span class="meta-breakdown">${parts.map(p =>
+    `<span class="meta-chip" title="${escapeReportHtml(p.label)}"><span class="meta-chip-label">${p.html ?? escapeReportHtml(p.label)}</span><span class="meta-chip-value">${escapeReportHtml(p.value)}</span></span>`).join("")}</span>`;
+  const metaItem = ([k, v, { qty = false, total = false, breakdown = null } = {}]) =>
+    `<div${qty ? ` class="qty${total ? " total" : ""}"` : ""}><b>${escapeReportHtml(k)}</b><span>${escapeReportHtml(v)}</span>${breakdown ? breakdownHtml(breakdown) : ""}</div>`;
   const metaParts = [];
   meta.forEach(item => {
     const qty = Boolean(item[2]?.qty);
@@ -468,7 +481,12 @@ function reportStyleColumns(rows) {
       bracket: true,
       cell: r => ({ html: escapeReportHtml(r.styleNo) + (inSet(r) ? '<span class="set-tag">SET</span>' : ""), className: "strong" }),
     },
-    color: { label: "Color", cell: r => ({ text: r.color, className: "nowrap" }) },
+    // With how many colours the style comes in (Cancelled on N41 not
+    // counted; only when 2 or more), as beside the Color in the app.
+    color: { label: "Color", cell: r => {
+      const n = getLiveColorCount(r.styleNo);
+      return { text: r.color, html: escapeReportHtml(r.color) + (n > 1 ? `<span class="color-count">${n}</span>` : ""), className: "nowrap" };
+    } },
     sample: { label: "Sample", className: "center", cell: r => ({ text: getSampleStatusLabel(r.sampleStatus) || "–", className: "nowrap center" }) },
     description: { label: "Description", cell: r => ({ text: r.description, className: "desc" }) },
     type: { label: "Type", cell: r => ({ html: shootTypePillHtml(r.type) || "–", className: "nowrap" }) },
@@ -499,8 +517,11 @@ function reportAvailableHtml(r) {
  * Photoshoot or CG as a pill. A scheduled one carries its shoot's date and
  * name underneath, a finished one says Shot / Done (CG) and when.
  */
+/** The camera that stands for Photoshoot in the reports (the Shoot column, Need to Shoot's header). */
+const REPORT_CAMERA_SVG = '<svg class="report-camera" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Photoshoot"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z"/><circle cx="12" cy="13" r="4"/></svg>';
+
 function reportMethodHtml(r) {
-  const camera = '<svg class="report-camera" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Photoshoot"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z"/><circle cx="12" cy="13" r="4"/></svg>';
+  const camera = REPORT_CAMERA_SVG;
   const pill = (key, text) => `<span class="method ${key}"${key === "photoshoot" ? ' title="Photoshoot"' : ""}>${key === "photoshoot" ? camera : escapeReportHtml(text)}</span>`;
   const sub = text => `<div class="method-sub">${escapeReportHtml(text)}</div>`;
   const status = r.status;
@@ -550,48 +571,46 @@ function exportNeedCsv() {
 /** Need to Shoot as a printable list, laid out like a shoot's report. */
 function exportNeedPdf() {
   const rows = getNeedExportRows();
-  const count = test => String(rows.filter(test).length);
   const cols = reportStyleColumns(rows);
-  // Count the exported style/color rows, using the same Available date as
-  // the list; include undated rows so the monthly totals reconcile.
-  const monthCounts = new Map();
-  rows.forEach(r => {
-    const month = /^\d{4}-\d{2}/.exec(r.availableDate ?? "")?.[0] ?? "";
-    monthCounts.set(month, (monthCounts.get(month) || 0) + 1);
-  });
-  const monthTotals = [...monthCounts].sort(([a], [b]) =>
-    a && b ? a.localeCompare(b) : a ? -1 : b ? 1 : 0
-  ).map(([month, qty]) => [month ? formatMonYY(month + "-01") : "No date", String(qty), { group: "Available" }]);
+  // As the page: a Total box, then one per Available month (undated rows in
+  // "No date", so the months add up to the total). In each, Styles, Outfits
+  // and Colors (js/photoshoots.js), with Photoshoot (the camera) / CG
+  // chips under each.
+  const boxes = needCountBoxes(rows);
+  const meta = boxes.flatMap(box => STYLE_COUNT_KINDS.map(kind => [kind.label, kind.count(box.rows).toLocaleString(), {
+    group: box.label,
+    breakdown: countByNeedMethod(box.rows, kind).map(p => ({
+      label: p.label,
+      html: p.key === "photoshoot" ? REPORT_CAMERA_SVG : undefined,
+      value: p.value.toLocaleString(),
+    })),
+  }]));
   printReport({
     fileTitle: `Need to Shoot ${todayYmd()}`,
     rowsPerPage: 8,
     title: "Need to Shoot",
-    meta: [
-      // As the page's counter: rows, outfits (a set's pieces in one colour
-      // once), styles (each Style # once whatever its colours; a set once).
-      ["Colors", String(rows.length)],
-      ["Outfits", String(countShootOutfits(rows))],
-      ["Styles", String(countDistinctStyles(rows))],
-      ["Shoot", count(r => r.method === "photoshoot")],
-      ["CG", count(r => r.method === "cg")],
-      ["To decide", count(r => !r.method)],
-      ...monthTotals,
-    ],
     metaInHeader: true,
+    meta,
     extraCss: `
-      .meta { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px 16px; max-width: 6.8in; }
-      .meta > div { align-items: center; text-align: center; }
-      .meta .meta-group { gap: 4px; padding: 5px 12px; border: 1px solid #cbd0d6; border-radius: 6px; }
-      .meta .meta-group-items { flex-direction: row; flex-wrap: wrap; justify-content: center; gap: 6px 16px; }
-      .meta-group-items > div { align-items: center; text-align: center; }
-      .meta-group-label { color: #4b5563; }
+      /* In the header, right of the title: the boxes wrap onto more lines, right-aligned. */
+      header .meta { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: stretch; gap: 6px; margin: 0; }
+      header > div:first-child { flex: 0 0 auto; }
+      header h1 { white-space: nowrap; }
+      .meta .meta-group { gap: 2px; padding: 4px 8px 5px; border-radius: 6px; background: #eef0f3; }
+      .meta .meta-group:first-child { background: #e3e6ea; }
+      .meta .meta-group-items { flex-direction: row; gap: 4px; }
+      /* Each of Styles / Outfits / Colors, with its Photoshoot / CG counts, in its own white box. */
+      .meta-group-items > div { align-items: flex-start; padding: 3px 6px 4px; border: 1px solid #d4d8dd; border-radius: 4px; background: #fff; }
+      .meta-group-items > div > span:not(.meta-breakdown) { font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
+      .meta .meta-group-label { color: #1a1a18; font-weight: 800; }
+      .meta .meta-chip-value { color: #6b7280; font-weight: 600; }
     `,
     landscape: true,
     photos: reportHasPhotos(),
     rows,
     groupKey: reportNeedGroupKey,
     setKey: reportSetKey,
-    columns: [cols.styleNo, cols.color, cols.availableIhd, cols.type, cols.shoot, cols.notes, cols.description],
+    columns: [cols.styleNo, cols.color, cols.availableIhd, cols.type, cols.shoot, { ...cols.sample, label: "Sample Status" }, cols.notes],
   });
 }
 
@@ -697,10 +716,9 @@ async function exportShootPdf(id, order = "") {
       ["Type", getPhotoshootTypeLabel(shoot.type)],
       ["Model", shoot.model || "—"],
       ["Status", shoot.status === "complete" ? "Complete" : "Planned"],
-      // On one shaded box: Styles, Outfits (a set's pieces in one colour
-      // count as one), then how many are TOP / SHOW / PP / None.
-      ["Styles", String(rows.length), { qty: true, total: true }],
-      ["Outfits", String(countShootOutfits(shoot.styles)), { qty: true, total: true }],
+      // On one shaded box: Styles, Outfits, Colors (STYLE_COUNT_KINDS,
+      // js/photoshoots.js), then how many are TOP / SHOW / PP / None.
+      ...STYLE_COUNT_KINDS.map(kind => [kind.label, String(kind.count(shoot.styles)), { qty: true, total: true }]),
       ...countSampleStatuses(rows).map(s => [s.label, String(s.count), { qty: true }]),
     ],
     metaInHeader: true,

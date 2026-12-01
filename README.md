@@ -1145,13 +1145,17 @@ The workflow is **POs → Need to Shoot → Photoshoots**:
    Photoshoot puts it in the next studio photoshoot; CG keeps it out of
    shoots until it's marked complete.
 
-Need to Shoot's counter (as filtered) reads **colors · outfits · styles**:
-colors is one per row; outfits counts a set's pieces in one colour once (as
-a shoot's Outfits does); styles counts each Style # once whatever its
-colours, and a set's pieces once together. J7541 in three colours plus the
-J3716ST / P3717ST set in two colours is 7 colors · 5 outfits · 2 styles. Only
-a Style # with ST is a set piece. The PDF export's header has the same three
-counts (Colors, Outfits, Styles).
+Need to Shoot's counts (as filtered) sit after the filter buttons: a
+**Total** box, then one box per Available month (undated rows under "No
+date", so the months add up to the total; with just one month there is only the Total). Each reads **Styles · Outfits ·
+Colors** on the same shaded strip as a shoot's: styles counts each Style #
+once whatever its colours, and a set's pieces once together; outfits counts a
+set's pieces in one colour once (as a shoot's Outfits does); colors is one
+per row. Under each, small chips say how many are Photoshoot (a camera) and
+CG (not-yet-chosen ones aren't shown). J7541 in three colours plus the J3716ST / P3717ST set
+in two colours is 2 styles · 5 outfits · 7 colors. Only a Style # with ST is
+a set piece. The PDF export has the same boxes in its header, right of the title; its columns are Style #, Color (with the colour count), Available, Type, Shoot, Sample Status, then Notes. A
+shoot's pane and PDF read Styles · Outfits · Colors too.
 
 **Type** (New Style / New Color / Recut) is never chosen: it's the kind of
 the style's PO — the PO its IHD comes from, else its newest — and shows as
@@ -1204,7 +1208,10 @@ a shoot's style list — and prints in every style report.
 
 The months down the left of Need to Shoot filter the list: **Show
 all**, **No month**, then each month some style on the list arrives in, in a
-folder per year (click a year to open or close it), with its style count.
+folder per year (click a year to open or close it), with its count. No month
+and each month have a tick box — tick several to see them together; a year's
+box ticks (or clears) all its months, and shows part-ticked when only some
+are. **Show all** clears the ticks (nothing ticked shows everything).
 A style's month is its **Available** month (N41 keeps an ETA at 1/1 of the
 year until the real in-house date is set), or its IHD's month when it has
 no Available. Available belongs to the colour, not the PO, so a recut can
@@ -1385,8 +1392,8 @@ type and how many styles) under All (the default) / Planned / Complete and the s
 one picked fills the rest of the page; the first one listed is picked when
 you open the page. Its date, type, model (and when it was completed) are on
 the line under its name. Beside them, on the same row: its Planned / Complete
-status and ⋮ menu, then one shaded strip with how many Styles and Outfits it
-has (a set's pieces in one colour are one outfit) and how many are TOP / SHOW
+status and ⋮ menu, then one shaded strip with how many Colors, Outfits and Styles it
+has (a set's pieces in one colour are one outfit; each Style # is one style whatever its colours, a set one) and how many are TOP / SHOW
 / PP / None — wrapping under when the pane is narrow (Calendar). Its notes
 are below. Its styles
 are numbered, in columns: photo, Style # (its Color beside it), Available
@@ -1466,7 +1473,7 @@ A set's pieces are still pulled together after that.
   styles in the shoot's order: Style #, Color, Available (the IHD under the
   pill when there is one), Sample status (TOP / SHOW / PP),
   Description, Type and Notes. Its header ends with a shaded box of quantities,
-  each label over its number like the rest of the header: Styles and Outfits
+  each label over its number like the rest of the header: Colors, Outfits and Styles
   (a set's pieces in one colour count as one outfit) larger, then TOP, SHOW,
   PP and None — the same counts as the shaded strip in the shoot's
   header in the app (which updates as a status is picked).

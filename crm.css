@@ -8413,6 +8413,13 @@ body:has(#stylePane:not([hidden])) #posTableWrap > .table-scroll-y { margin-righ
   cursor: pointer;
 }
 .po-year:first-child { margin-top: 0; }
+/* Need to Shoot: a tick box in front of each year and month (several at once). */
+.need-year-row { display: flex; align-items: center; gap: 2px; margin-top: 2px; }
+.need-year-row .po-year { margin-top: 0; flex: 1; min-width: 0; }
+.po-month--top + .need-year-row { margin-top: 8px; }
+.need-year-check, .need-month-check input[type="checkbox"] { flex: 0 0 auto; width: 14px; height: 14px; margin: 0; accent-color: var(--text); cursor: pointer; }
+.need-month-check .po-month-pick { justify-content: flex-start; padding-left: 6px; }
+.need-month-check .po-month-name { flex: 1; min-width: 0; }
 .po-year:hover { background: var(--accent-heavy); }
 .po-year svg { flex: 0 0 auto; color: var(--text-muted); }
 .po-year-chevron { width: 10px; font-size: 10px; color: var(--text-muted); }
@@ -8701,6 +8708,21 @@ body:has(#stylePane:not([hidden])) #posTableWrap > .table-scroll-y { margin-righ
   color: #4b5563;
 }
 .shoot-pane-counts[hidden] { display: none; }
+/* Need to Shoot's: beside the filter buttons, a Total box then one per
+   Available month — each the same strip as a shoot's, its name on top. */
+.need-counts { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; min-width: 0; }
+.need-counts[hidden] { display: none; }
+.need-count-box { flex: 0 0 auto; flex-wrap: nowrap; align-items: flex-start; gap: 4px 6px; padding: 5px 8px 6px; position: relative; padding-top: 18px; cursor: help; }
+.need-count-box.is-total { background: #e6e9ed; }
+.need-count-box-label { position: absolute; top: 4px; left: 9px; font-size: 9.5px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: #111; }
+/* The counts a little smaller than a shoot's strip. */
+.need-count-box .shoot-count-total b { font-size: 15px; }
+/* Each count in its own white box, its Photoshoot / CG counts under it. */
+.shoot-count-cell { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 3px 8px 4px; border: 1px solid #d4d8dd; border-radius: 6px; background: #fff; }
+.count-chips { display: inline-flex; gap: 8px; }
+.count-chip { display: inline-flex; align-items: baseline; gap: 3px; line-height: 15px; white-space: nowrap; }
+.shoot-count-cell .count-chip-label { display: inline-flex; align-items: center; font-size: 8.5px; font-weight: 700; letter-spacing: 0.05em; color: #6b7280; }
+.count-chip b { font-size: 10.5px; font-weight: 600; color: #6b7280; font-variant-numeric: tabular-nums; }
 .shoot-count-total { display: inline-flex; align-items: baseline; gap: 5px; white-space: nowrap; }
 .shoot-count-total b { font-size: 18px; font-weight: 700; color: #111; font-variant-numeric: tabular-nums; }
 .shoot-count-total span { font-size: 10.5px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #4b5563; }

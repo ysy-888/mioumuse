@@ -538,14 +538,15 @@ function buildNeedRows() {
 // ── IHD months ───────────────────────────────────────────────────────────────
 //
 // Down the left of Need to Shoot: Show all, No month, then each month (Available, or a real IHD) on the
-// list in a folder per year that opens and closes. Picking one filters the
-// list to it. Only months some style on the list has are shown.
+// list in a folder per year that opens and closes. Each month (and No month)
+// has a tick box: the list shows the ticked ones together, a year's box ticks
+// all its months, and Show all (or nothing ticked) shows everything. Only
+// months some style on the list has are shown.
 
-let needIhdMonth = "all"; // "all" | "none" | "YYYY-MM"
+/** The ticked months ("none" | "YYYY-MM"); empty = all. */
+const needIhdMonths = new Set();
 /** Open year folders, by year — this year's to start. */
 const needOpenYears = new Set([String(new Date().getFullYear())]);
-/** The month whose year was last opened for it — a newly picked month opens its year once. */
-let needYearOpenedFor = "";
 
 /**
  * The row's month — its Available month, else its IHD's (styleScheduleMonth);
@@ -556,13 +557,18 @@ function needIhdMonthKey(r) {
   return (style?.ihdFromPo && style.ihdMonth) || styleScheduleMonth(style, style?.ihd) || "none";
 }
 
+/**
+ * One line of the month list: Show all ("all") a button that clears the
+ * ticks; a month or No month a tick box that adds it to / takes it from the
+ * ticked ones.
+ */
 function createNeedMonthItem(key, label, count, { top = false, title = "" } = {}) {
+  const all = key === "all";
+  const on = all ? needIhdMonths.size === 0 : needIhdMonths.has(key);
   const item = document.createElement("div");
-  item.className = "po-month" + (top ? " po-month--top" : "") + (key === needIhdMonth ? " is-active" : "");
-  const pick = document.createElement("button");
-  pick.type = "button";
+  item.className = "po-month" + (top ? " po-month--top" : "") + (all && on ? " is-active" : "") + (all ? "" : " need-month-check");
+  const pick = document.createElement(all ? "button" : "label");
   pick.className = "po-month-pick";
-  pick.setAttribute("aria-current", String(key === needIhdMonth));
   const name = document.createElement("span");
   name.className = "po-month-name";
   name.textContent = label;
@@ -570,12 +576,25 @@ function createNeedMonthItem(key, label, count, { top = false, title = "" } = {}
   const n = document.createElement("span");
   n.className = "po-month-count";
   n.textContent = count.toLocaleString();
-  n.title = `${count.toLocaleString()} ${count === 1 ? "style" : "styles"}`;
-  pick.append(name, n);
-  pick.addEventListener("click", () => {
-    needIhdMonth = key;
-    renderNeedTable();
-  });
+  n.title = `${count.toLocaleString()} ${count === 1 ? "color" : "colors"}`;
+  if (all) {
+    pick.type = "button";
+    pick.setAttribute("aria-pressed", String(on));
+    pick.addEventListener("click", () => {
+      needIhdMonths.clear();
+      renderNeedTable();
+    });
+    pick.append(name, n);
+  } else {
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = on;
+    box.addEventListener("change", () => {
+      if (box.checked) needIhdMonths.add(key); else needIhdMonths.delete(key);
+      renderNeedTable();
+    });
+    pick.append(box, name, n);
+  }
   item.appendChild(pick);
   return item;
 }
@@ -589,13 +608,9 @@ function renderNeedMonthList(rows) {
     const key = needIhdMonthKey(r);
     counts.set(key, (counts.get(key) ?? 0) + 1);
   });
-  // The picked month stays listed (at 0) while other filters hide all of it.
-  if (needIhdMonth !== "all" && !counts.has(needIhdMonth)) counts.set(needIhdMonth, 0);
+  // Ticked months stay listed (at 0) while other filters hide all of them.
+  needIhdMonths.forEach(m => { if (!counts.has(m)) counts.set(m, 0); });
   const months = [...counts.keys()].filter(k => k !== "none").sort();
-  if (needIhdMonth !== needYearOpenedFor && /^\d{4}-\d{2}$/.test(needIhdMonth)) {
-    needYearOpenedFor = needIhdMonth;
-    needOpenYears.add(needIhdMonth.slice(0, 4));
-  }
 
   const nodes = [createNeedMonthItem("all", "Show all", rows.length, { top: true })];
   if (counts.has("none")) nodes.push(createNeedMonthItem("none", "No month", counts.get("none"), { top: true }));
@@ -620,7 +635,25 @@ function renderNeedMonthList(rows) {
       if (needOpenYears.has(year)) needOpenYears.delete(year); else needOpenYears.add(year);
       renderNeedTable();
     });
-    nodes.push(head);
+    // The year's tick box: ticks (or clears) all its months; part-ticked
+    // when only some are.
+    const ticked = ms.filter(m => needIhdMonths.has(m)).length;
+    const yearBox = document.createElement("input");
+    yearBox.type = "checkbox";
+    yearBox.className = "need-year-check";
+    yearBox.checked = ticked === ms.length;
+    yearBox.indeterminate = ticked > 0 && ticked < ms.length;
+    yearBox.setAttribute("aria-label", `All of ${year}`);
+    yearBox.title = `All of ${year}`;
+    yearBox.addEventListener("click", e => e.stopPropagation());
+    yearBox.addEventListener("change", () => {
+      ms.forEach(m => { if (yearBox.checked) needIhdMonths.add(m); else needIhdMonths.delete(m); });
+      renderNeedTable();
+    });
+    const row = document.createElement("div");
+    row.className = "need-year-row";
+    row.append(yearBox, head);
+    nodes.push(row);
     if (open) nodes.push(...ms.map(m => createNeedMonthItem(m,
       new Date(Number(m.slice(0, 4)), Number(m.slice(5, 7)) - 1, 1).toLocaleString(undefined, { month: "long" }),
       counts.get(m), { title: formatPoMonth(m) })));
@@ -670,7 +703,7 @@ function renderNeedTable() {
     return `${r.styleNo} ${r.color} ${r.description} ${r.category} ${r.season} ${getShootReasonLabel(r.type)} ${getShootMethodLabel(r.method)} ${r.notes}`.toLowerCase().includes(q);
   });
   renderNeedMonthList(preMonthRows);
-  filteredNeedRows = needIhdMonth === "all" ? preMonthRows : preMonthRows.filter(r => needIhdMonthKey(r) === needIhdMonth);
+  filteredNeedRows = needIhdMonths.size ? preMonthRows.filter(r => needIhdMonths.has(needIhdMonthKey(r))) : preMonthRows;
   sortNeedRowsDefault(filteredNeedRows);
   applyColumnSort(filteredNeedRows, needSort, NEED_SORT_COLUMNS);
   // A set's pieces sit together, where the first of them sorted to.
@@ -683,7 +716,7 @@ function renderNeedTable() {
   // Available month — J2644 BLUE, GREEN, YELLOW; a set in two colours.
   const familyOf = familyRuns(needBlocks, r => `${/^\d{4}-\d{2}/.exec(r.availableDate ?? "")?.[0] ?? ""}\u0000${styleFamilyKey(r.styleNo)}`);
   const shootSelection = getColumnFilterSelection("needTable", "shoot");
-  const pagedFor = [JSON.stringify(shootSelection?.slice().sort() ?? null), needReasonFilter, needIhdMonth, q].join("|");
+  const pagedFor = [JSON.stringify(shootSelection?.slice().sort() ?? null), needReasonFilter, [...needIhdMonths].sort().join(","), q].join("|");
   needPage = pagedFor === needPagedFor ? clampTablePage(needPage, filteredNeedRows.length, needPageSize) : 1;
   needPagedFor = pagedFor;
 
@@ -695,16 +728,18 @@ function renderNeedTable() {
   });
   document.querySelectorAll("#needReasonFilters .filter-btn").forEach(btn => btn.classList.toggle("active", btn.dataset.reason === needReasonFilter));
   const counter = document.getElementById("needRowCounter");
+  // The list as filtered: a Total box, then one per Available month — each on
+  // the same shaded strip as a shoot's counts, with Photoshoot / CG chips.
   if (counter) {
-    // Colours (rows), Outfits (a set's pieces in one colour once) and Styles
-    // (each Style # once, whatever its colours; a set once).
-    const plural = (n, one, many) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
-    counter.textContent = [
-      plural(filteredNeedRows.length, "color", "colors"),
-      plural(countShootOutfits(filteredNeedRows), "outfit", "outfits"),
-      plural(countDistinctStyles(filteredNeedRows), "style", "styles"),
-    ].join(" · ");
-    counter.title = "Colors: one per row · Outfits: a set's pieces in one color count once · Styles: each Style # once, whatever its colors — a set once";
+    const boxes = needCountBoxes(filteredNeedRows);
+    counter.replaceChildren(...boxes.map(({ label, rows }) => {
+      const box = document.createElement("div");
+      box.className = "shoot-pane-counts need-count-box" + (label === "Total" ? " is-total" : "");
+      box.title = "Styles: each Style # once, whatever its colors — a set once · Outfits: a set's pieces in one color count once · Colors: one per row";
+      box.append(Object.assign(document.createElement("span"), { className: "need-count-box-label", textContent: label }),
+        ...createStyleCountTotals(rows, { breakdown: true }));
+      return box;
+    }));
   }
 
   const tbody = document.getElementById("needTableBody");
@@ -1217,20 +1252,101 @@ function countShootOutfits(styles) {
 }
 
 /**
- * In the header, on one shaded strip: Styles and Outfits, then how many of
+ * In the header, on one shaded strip: Colors, Outfits and Styles, then how many of
  * its styles are TOP / SHOW / PP, and how many have none.
  */
+/** One big count with its label after it ("27 COLORS"), as on the shaded count strips. */
+function createCountTotal(count, label) {
+  const item = document.createElement("span");
+  item.className = "shoot-count-total";
+  item.append(Object.assign(document.createElement("b"), { textContent: count.toLocaleString() }),
+    Object.assign(document.createElement("span"), { textContent: label }));
+  return item;
+}
+
+/**
+ * The three counts of a list of { styleNo, color }, in this order: Styles
+ * (each Style # once whatever its colours; a set once), Outfits (a set's
+ * pieces in one colour once), Colors (one per row). The shoot pane, Need to
+ * Shoot and both PDFs.
+ */
+const STYLE_COUNT_KINDS = [
+  { key: "styles", label: "Styles", count: items => countDistinctStyles(items) },
+  { key: "outfits", label: "Outfits", count: items => countShootOutfits(items) },
+  { key: "colors", label: "Colors", count: items => items.length },
+];
+
+/** The chips under a count: how many are Photoshoot and CG (not-yet-chosen ones aren't shown). */
+const NEED_METHOD_PARTS = [
+  { key: "photoshoot", label: "Photoshoot" },
+  { key: "cg", label: "CG" },
+];
+
+function needMethodKey(r) {
+  return r.method === "photoshoot" || r.method === "cg" ? r.method : "";
+}
+
+/** A count split by Photoshoot / CG: [{ key, label, value }]. */
+function countByNeedMethod(rows, kind) {
+  return NEED_METHOD_PARTS.map(p => ({ ...p, value: kind.count(rows.filter(r => needMethodKey(r) === p.key)) }));
+}
+
+/** Rows by their Available month: [{ label, rows }], months in order, "No date" last. */
+function groupRowsByAvailableMonth(rows) {
+  const byMonth = new Map();
+  rows.forEach(r => {
+    const month = /^\d{4}-\d{2}/.exec(r.availableDate ?? "")?.[0] ?? "";
+    if (!byMonth.has(month)) byMonth.set(month, []);
+    byMonth.get(month).push(r);
+  });
+  return [...byMonth]
+    .sort(([a], [b]) => (a && b ? a.localeCompare(b) : a ? -1 : b ? 1 : 0))
+    .map(([month, list]) => ({ label: month ? formatMonYY(`${month}-01`) : "No date", rows: list }));
+}
+
+/**
+ * Need to Shoot's count boxes (the page and its PDF): Total, then one per
+ * Available month — only when there are two or more months (one would just
+ * repeat the Total).
+ */
+function needCountBoxes(rows) {
+  const months = groupRowsByAvailableMonth(rows);
+  return [{ label: "Total", rows }, ...(months.length > 1 ? months : [])];
+}
+
+/**
+ * Styles, Outfits and Colors of `items`, each a big count. `breakdown`: small
+ * chips under each — how many are Photoshoot (the camera) and CG.
+ */
+function createStyleCountTotals(items, { breakdown = false } = {}) {
+  return STYLE_COUNT_KINDS.map(kind => {
+    const total = createCountTotal(kind.count(items), kind.label);
+    if (!breakdown) return total;
+    const cell = document.createElement("span");
+    cell.className = "shoot-count-cell";
+    const chips = document.createElement("span");
+    chips.className = "count-chips";
+    countByNeedMethod(items, kind).forEach(p => {
+      const chip = document.createElement("span");
+      chip.className = "count-chip";
+      chip.dataset.method = p.key || "tbd";
+      chip.title = `${p.label}: ${p.value.toLocaleString()} ${kind.label.toLowerCase()}`;
+      const label = document.createElement("span");
+      label.className = "count-chip-label";
+      if (p.key === "photoshoot") label.innerHTML = SHOOT_STATUS_CAMERA_ICON;
+      else label.textContent = p.label;
+      chip.append(label, Object.assign(document.createElement("b"), { textContent: p.value.toLocaleString() }));
+      chips.appendChild(chip);
+    });
+    cell.append(total, chips);
+    return cell;
+  });
+}
+
 function renderShootCounts(shoot) {
   const box = document.getElementById("shootPaneCounts");
   if (!box) return;
   box.hidden = shoot.styles.length === 0;
-  const total = (count, label) => {
-    const item = document.createElement("span");
-    item.className = "shoot-count-total";
-    item.append(Object.assign(document.createElement("b"), { textContent: String(count) }),
-      Object.assign(document.createElement("span"), { textContent: label }));
-    return item;
-  };
   const samples = document.createElement("span");
   samples.className = "shoot-sample-counts";
   samples.append(...countSampleStatuses(shoot.styles).map(({ key, label, count }) => {
@@ -1242,8 +1358,7 @@ function renderShootCounts(shoot) {
     return item;
   }));
   box.replaceChildren(
-    total(shoot.styles.length, "Styles"),
-    total(countShootOutfits(shoot.styles), "Outfits"),
+    ...createStyleCountTotals(shoot.styles),
     Object.assign(document.createElement("span"), { className: "shoot-count-divider" }),
     samples,
   );
