@@ -90,13 +90,13 @@ function renderStylePaneSummary(style) {
     block("Memo", memo),
     createStylePaneQtys(style),
     ...field("Notes", createStylePaneNotes(style), { wide: true }),
-    block("Samples", createStylePaneSamples(style)),
+    ...field("Samples", createStylePaneSamples(style), { wide: true }),
     ...field("PO", poValue, { wide: true }),
   );
 }
 
 /**
- * The colour's samples on one line under their key: Show (from N41), then
+ * The colour's samples on one line beside their key: Show (from N41), then
  * the PP1–PP3 and TOP tick boxes. (Which one goes to the shoot is picked
  * beside the photoshoot, under Photos.)
  */
