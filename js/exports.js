@@ -291,8 +291,9 @@ async function printReport({ fileTitle, title, titleLabel = "", subtitle = "", m
   });
   // One column plan shared by every printed page, independent of its text
   // and of the larger photo heights on pages without the report header.
-  const columnWidths = { "Style #": 96, "Color": 140, "Type": 100, "Available": 104, "Shoot": 88, "Notes": 128, "Description": 208, "Sample": 64, "Shot": 34, "#": 32 };
-  const widths = [...(photos ? [72] : []), ...columns.map(c => columnWidths[c.label] || 80)];
+  // A column can set its own `width` (Need to Shoot's Notes, last, takes the room Description had).
+  const columnWidths = { "Style #": 96, "Color": 140, "Type": 100, "Available": 104, "Shoot": 64, "Notes": 128, "Description": 208, "Sample": 64, "Shot": 34, "#": 32 };
+  const widths = [...(photos ? [72] : []), ...columns.map(c => c.width || columnWidths[c.label] || 80)];
   const totalWidth = widths.reduce((sum, width) => sum + width, 0);
   const colgroup = rowsPerPage ? `<colgroup>${widths.map(width => `<col style="width:${(width / totalWidth * 100).toFixed(6)}%">`).join("")}</colgroup>` : "";
   const tables = pages.map((page, p) => {
@@ -610,7 +611,7 @@ function exportNeedPdf() {
     rows,
     groupKey: reportNeedGroupKey,
     setKey: reportSetKey,
-    columns: [cols.styleNo, cols.color, cols.availableIhd, cols.type, cols.shoot, { ...cols.sample, label: "Sample Status" }, cols.notes],
+    columns: [cols.styleNo, cols.color, cols.availableIhd, cols.type, cols.shoot, cols.sample, { ...cols.notes, width: 320 }],
   });
 }
 

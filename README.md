@@ -1154,7 +1154,7 @@ set's pieces in one colour once (as a shoot's Outfits does); colors is one
 per row. Under each, small chips say how many are Photoshoot (a camera) and
 CG (not-yet-chosen ones aren't shown). J7541 in three colours plus the J3716ST / P3717ST set
 in two colours is 2 styles · 5 outfits · 7 colors. Only a Style # with ST is
-a set piece. The PDF export has the same boxes in its header, right of the title; its columns are Style #, Color (with the colour count), Available, Type, Shoot, Sample Status, then Notes. A
+a set piece. The PDF export has the same boxes in its header, right of the title; its columns are Style #, Color (with the colour count), Available, Type, Shoot, Sample, then Notes (the widest). A
 shoot's pane and PDF read Styles · Outfits · Colors too.
 
 **Type** (New Style / New Color / Recut) is never chosen: it's the kind of
