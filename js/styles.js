@@ -181,16 +181,16 @@ function styleSearchText(s) {
 /**
  * A small pill with how many colours the style comes in (Cancelled on N41
  * not counted) — beside the Color on Photoshoots, Need to Shoot and the style
- * pane. null when the Style # isn't in the database.
+ * pane. null when it comes in one colour (or none).
  */
 function createColorCountBadge(styleNo) {
   const all = getStyleColors(styleNo);
-  if (!all.length) return null;
   const count = getLiveColorCount(styleNo);
+  if (count < 2) return null;
   const cancelled = all.length - count;
   const badge = document.createElement("span");
   badge.className = "color-count";
-  badge.append(Object.assign(document.createElement("i"), { ariaHidden: "true" }), String(count));
+  badge.textContent = String(count);
   badge.title = `${count} colour${count === 1 ? "" : "s"}${cancelled ? ` (${cancelled} Cancelled on N41 not counted)` : ""}`;
   badge.setAttribute("aria-label", badge.title);
   return badge;

@@ -1414,9 +1414,9 @@ picked. The new colour leaves any other planned shoot; the old one is released
 as if removed with ✕. On a complete shoot (after a confirm) the new colour is
 recorded as shot instead and the old one goes back on Need to Shoot.
 Beside the Color — in a shoot's list, on Need to Shoot and in the style pane's
-header — a small pill (a colour wheel and a number) says how many colours the
-style comes in, not counting ones Cancelled on N41 (the tooltip says how many
-were left out).
+header — a small number pill says how many colours the style comes in, not
+counting ones Cancelled on N41 (the tooltip says how many were left out). It
+isn't shown when that's just one.
 Styles that weren't shot can be taken out before **Mark shoot complete** (in
 the shoot's ⋮ menu), which records every style left in it as shot. **Reopen
 shoot** (same menu) undoes that and
