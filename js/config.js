@@ -26,11 +26,17 @@ const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBh
 // ── Production sheet (Google) ────────────────────────────────────────────────
 
 /**
- * The production / sample sheet the app reads by itself once Google is
+ * The production / sample sheets the app reads by itself once Google is
  * connected (js/production-sync.js): PP and TOP for each colour, from the
- * month tabs.
+ * month tabs. All are read together — a colour on more than one has what any
+ * of them has.
  */
-const PRODUCTION_SHEET_URL = "https://docs.google.com/spreadsheets/d/1EnjduI_QZEDP85YqfQ0MTBj1F6su-d0yQcKKk1RYp_E/edit";
+const PRODUCTION_SHEET_URLS = [
+  // 2026 PRODUCTION FILE
+  "https://docs.google.com/spreadsheets/d/1XwMsMa4P2gAqVPZ-FtvcUNfblZ0wncBCdQ-iv9V0S8Y/edit",
+  // 2027 PRODUCTION FILE
+  "https://docs.google.com/spreadsheets/d/1EnjduI_QZEDP85YqfQ0MTBj1F6su-d0yQcKKk1RYp_E/edit",
+];
 
 // ── Trade shows ──────────────────────────────────────────────────────────────
 

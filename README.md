@@ -915,9 +915,11 @@ session, so it deploys without the JWT check (POSTs check it themselves):
 supabase functions deploy google-oauth --no-verify-jwt --project-ref anzrcautqhbxdyobdyxp --use-api
 ```
 
-**The production sheet syncs itself.** With Google connected, the app reads
-the production sheet (`PRODUCTION_SHEET_URL`, js/config.js) when it loads and every 15 minutes while it's open and in view
-(js/production-sync.js). Only the month tabs are read, not the "… COMPANY"
+**The production sheets sync themselves.** With Google connected, the app reads
+the 2026 and 2027 production sheets (`PRODUCTION_SHEET_URLS`, js/config.js) when it loads and every 15 minutes while it's open and in view
+(js/production-sync.js). They're taken together: a colour on both has what
+either has, and if one can't be read the run fails rather than clearing what
+only that one had. Only the month tabs are read, not the "… COMPANY"
 ones. For each colour on the sheet it sets PP1–PP3 and TOP from the dates in
 the PP and TOP columns — the sheet overrides hand ticks — and the sample
 status follows. Colours not on the sheet are left alone. Each colour that changes
@@ -1142,6 +1144,14 @@ The workflow is **POs → Need to Shoot → Photoshoots**:
 3. On Need to Shoot each style gets one choice: **Photoshoot** or **CG**.
    Photoshoot puts it in the next studio photoshoot; CG keeps it out of
    shoots until it's marked complete.
+
+Need to Shoot's counter (as filtered) reads **colors · outfits · styles**:
+colors is one per row; outfits counts a set's pieces in one colour once (as
+a shoot's Outfits does); styles counts each Style # once whatever its
+colours, and a set's pieces once together. J7541 in three colours plus the
+J3716ST / P3717ST set in two colours is 7 colors · 5 outfits · 2 styles. Only
+a Style # with ST is a set piece. The PDF export's header has the same three
+counts (Colors, Outfits, Styles).
 
 **Type** (New Style / New Color / Recut) is never chosen: it's the kind of
 the style's PO — the PO its IHD comes from, else its newest — and shows as

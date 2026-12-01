@@ -695,7 +695,17 @@ function renderNeedTable() {
   });
   document.querySelectorAll("#needReasonFilters .filter-btn").forEach(btn => btn.classList.toggle("active", btn.dataset.reason === needReasonFilter));
   const counter = document.getElementById("needRowCounter");
-  if (counter) counter.textContent = filteredNeedRows.length === 1 ? "1 style" : `${filteredNeedRows.length.toLocaleString()} styles`;
+  if (counter) {
+    // Colours (rows), Outfits (a set's pieces in one colour once) and Styles
+    // (each Style # once, whatever its colours; a set once).
+    const plural = (n, one, many) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+    counter.textContent = [
+      plural(filteredNeedRows.length, "color", "colors"),
+      plural(countShootOutfits(filteredNeedRows), "outfit", "outfits"),
+      plural(countDistinctStyles(filteredNeedRows), "style", "styles"),
+    ].join(" · ");
+    counter.title = "Colors: one per row · Outfits: a set's pieces in one color count once · Styles: each Style # once, whatever its colors — a set once";
+  }
 
   const tbody = document.getElementById("needTableBody");
   const cols = [...document.querySelectorAll("#needTable thead th[data-col]")].map(th => th.dataset.col);

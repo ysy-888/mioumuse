@@ -567,7 +567,11 @@ function exportNeedPdf() {
     rowsPerPage: 8,
     title: "Need to Shoot",
     meta: [
-      ["Styles", String(rows.length)],
+      // As the page's counter: rows, outfits (a set's pieces in one colour
+      // once), styles (each Style # once whatever its colours; a set once).
+      ["Colors", String(rows.length)],
+      ["Outfits", String(countShootOutfits(rows))],
+      ["Styles", String(countDistinctStyles(rows))],
       ["Shoot", count(r => r.method === "photoshoot")],
       ["CG", count(r => r.method === "cg")],
       ["To decide", count(r => !r.method)],

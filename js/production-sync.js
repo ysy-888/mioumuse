@@ -1,5 +1,6 @@
 /**
- * The production sheet, read by itself from Google (PRODUCTION_SHEET_URL).
+ * The production sheets (2026 and 2027), read by themselves from Google
+ * (PRODUCTION_SHEET_URLS) and taken together.
  *
  * Once Google is connected (header menu → Connect Google), the app reads the
  * sheet when it loads and every PRODUCTION_SYNC_EVERY_MS while a tab is open
@@ -214,12 +215,26 @@ function productionChangeText(t) {
 }
 
 /**
- * Read the sheet and save what's new. { force } runs now, even if another
+ * Every sheet's colour rows together (PRODUCTION_SHEET_URLS). Any sheet that
+ * can't be read, or has no Style # / PO# / COLOR rows, fails the whole run —
+ * a missing sheet would otherwise clear the samples only it had.
+ */
+async function readProductionRows() {
+  const books = await Promise.all(PRODUCTION_SHEET_URLS.map(url => readGoogleWorkbook(url)));
+  return books.flatMap(book => {
+    const rows = parseProductionWorkbook(book);
+    if (!rows.length) throw new Error(`no Style # / PO# / COLOR columns with rows were found in ${book.title || "a sheet"}`);
+    return rows;
+  });
+}
+
+/**
+ * Read the sheets and save what's new. { force } runs now, even if another
  * tab ran it a moment ago (the menu's Sync now). Quiet when there's nothing
  * new; returns how many colours changed.
  */
 async function syncProductionSheet({ force = false } = {}) {
-  if (productionSyncRunning || !PRODUCTION_SHEET_URL) return 0;
+  if (productionSyncRunning || !PRODUCTION_SHEET_URLS.length) return 0;
   const state = readProductionSyncState();
   if (!force && state.lastRun && Date.now() - state.lastRun < PRODUCTION_SYNC_EVERY_MS - 30 * 1000) return 0;
   const status = googleStatus ?? (await refreshGoogleStatus());
@@ -230,9 +245,7 @@ async function syncProductionSheet({ force = false } = {}) {
   productionSyncRunning = true;
   writeProductionSyncState({ lastRun: Date.now() });
   try {
-    const book = await readGoogleWorkbook(PRODUCTION_SHEET_URL);
-    const rows = parseProductionWorkbook(book);
-    if (!rows.length) throw new Error("no Style # / PO# / COLOR columns with rows were found in it");
+    const rows = await readProductionRows();
     const { changes } = planProductionSampleSync(rows);
     if (changes.length) {
       await saveStyleSampleFlags(changes.map(t => ({ styleNo: t.style.styleNo, color: t.style.color, ppSamples: t.ppSamples, topSample: t.topSample, topDate: t.topDate, topPo: t.topPo })));

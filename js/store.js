@@ -1497,6 +1497,14 @@ function withSetMates(styles, wanted = () => true) {
  * Anything with styleNo / color, in blocks: a set's pieces (same colour)
  * together where the first of them stood, everything else on its own.
  */
+/**
+ * How many styles `items` ({ styleNo }) are, colours aside: each Style # once
+ * (with or without a trailing ST), and a set's pieces once together.
+ */
+function countDistinctStyles(items) {
+  return new Set(items.map(item => styleFamilyKey(item.styleNo))).size;
+}
+
 function groupBySet(items) {
   const blocks = [];
   const bySet = new Map();
