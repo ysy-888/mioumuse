@@ -64,3 +64,22 @@ async function checkProductBulk() {
  console.log('Passed nonblocking product bulk changes, duplicate clicks and independent selections.');
 }
 checkProductBulk().catch(e=>{console.error(e);process.exitCode=1});
+
+async function checkDescendants(include, failChild=false) {
+ const calls=[],prompts=[],finishes=[];
+ const categories=[{id:'5',name:'Sale',productCount:1},{id:'6',parentId:'5',name:'Child',productCount:1},{id:'7',parentId:'6',name:'Deep',productCount:1},{id:'8',parentId:'9',name:'Other',productCount:1}];
+ const ctx={mgCatSelectedId:'5',mgCategoryById:new Map(categories.map(c=>[c.id,c])),mgCatPicked:new Set(['SKU']),mgIndex:new Map([['SKU',{categoryIds:['5','6','7','8']}]]),mgCatDetail:null,mgCatStyles:null,
+  confirm:msg=>{prompts.push(msg);return prompts.length===1?true:include;},getBackgroundTask:()=>null,mgRequireUniqueSku:()=>true,
+  startBackgroundTask:()=>({update:()=>{},finish:r=>finishes.push(r)}),renderMgCategoryDetail:()=>{},getCurrentAppView:()=> 'styles',mgSubview:'categories',
+  callMagento:async(action,args)=>{calls.push(args);return {results:args.skus.map(sku=>({sku,ok:!(failChild&&args.categoryId==='6'),error:'Protected'}))};}
+ };
+ vm.createContext(ctx);
+ for(const name of ['mgBulkResults','removeMgCategoryProducts'])vm.runInContext(source.match(new RegExp('(async )?function '+name+'\\([\\s\\S]*?\\n\\}'))[0],ctx);
+ await ctx.removeMgCategoryProducts([{sku:'SKU'}]);
+ assert.equal(prompts.length,2);
+ assert.deepEqual(calls.map(c=>c.categoryId),include?['5','6','7']:['5']);
+ assert.deepEqual(ctx.mgIndex.get('SKU').categoryIds,include?(failChild?['6','8']:['8']):['6','7','8']);
+ assert.equal(finishes[0].type,failChild?'error':'success');
+ if(failChild)assert.match(finishes[0].msg,/SKU \(Child\): Protected/);
+}
+(async()=>{await checkDescendants(false);await checkDescendants(true);await checkDescendants(true,true);console.log('Passed optional descendants, deeper descendants, unrelated categories and child failures.');})().catch(e=>{console.error(e);process.exitCode=1});

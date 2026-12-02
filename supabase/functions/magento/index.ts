@@ -93,7 +93,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
  * copy running in Supabase is older than the app expects. Bump it (and
  * MG_HELPER_VERSION in js/magento.js) whenever this file changes.
  */
-const HELPER_VERSION = "2026-11-25.4";
+const HELPER_VERSION = "2026-12-02.1";
 
 /**
  * Where a request's time went: each Magento call is counted and timed, per
@@ -2604,14 +2604,18 @@ const actions: Record<string, (p: any) => Promise<unknown>> = {
           await mg(`/categories/${encodeURIComponent(categoryId)}/products/${s}`, { method: "DELETE" }, "all");
         } catch (err) {
           // Wasn't in it — nothing to remove.
-          if (!(err instanceof UserError && err.status === 404)) throw err;
+          if (err instanceof UserError && /The category doesn't contain the specified product\.?$/i.test(err.message)) return;
+          throw err;
         }
       } else {
         throw new UserError(`Unknown bulk change "${op}".`);
       }
     };
 
-    const results = await eachLimited(list, 4, async sku => {
+    // CategoryLinkRepository saves the category's entire product-position map.
+    // Parallel writes to the same category can overwrite each other's changes.
+    const categoryWrite = op === "addCategory" || op === "removeCategory";
+    const results = await eachLimited(list, categoryWrite ? 1 : 4, async sku => {
       try {
         await run(sku);
         return { sku, ok: true };

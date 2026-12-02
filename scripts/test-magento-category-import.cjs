@@ -1,0 +1,15 @@
+const fs = require('node:fs');
+const vm = require('node:vm');
+const assert = require('node:assert/strict');
+const ctx = {}; vm.createContext(ctx);
+vm.runInContext(fs.readFileSync('js/magento-category-import.js', 'utf8'), ctx);
+const parse = rows => Array.from(ctx.parseMgCategoryStyleRows(rows));
+assert.deepEqual(parse([['Style #'], ['T123'], ['T123'], ['0012'], ['']]), ['T123', '0012']);
+assert.deepEqual(parse([['Name', 'Style #'], ['Top', 'T123']]), ['T123']);
+assert.deepEqual(parse([['T123'], ['P456']]), ['T123', 'P456']);
+const rows = [ ['T123', 'grouped',0,0,0,0,0,0,0,'2'], ['P456','simple'], ['DUP','grouped'], ['DUP','grouped'], ['NEW','grouped'] ];
+const result = ctx.matchMgCategoryStyles(['t123','P456','DUP','NEW','MISSING'], rows, '2');
+assert.deepEqual(Array.from(result, r => r.status), ['Already in category','No grouped product found','Ambiguous SKU — review in Magento','Ready to add','No grouped product found']);
+assert.equal(result[0].sku,'T123');
+assert.equal(result[3].sku,'NEW');
+console.log('Passed pasted/spreadsheet style parsing, leading zeros, exact grouped matching, existing membership and duplicate protection.');

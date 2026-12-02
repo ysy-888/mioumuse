@@ -101,7 +101,7 @@ let mgSalableWarned = false;
 let mgTableRenderWaiting = false;
 
 /** The helper version this app expects (HELPER_VERSION in supabase/functions/magento). */
-const MG_HELPER_VERSION = "2026-11-25.4";
+const MG_HELPER_VERSION = "2026-12-02.1";
 
 /** Per action, the last call's timing: { roundTripMs, totalMs, authMs, magentoCalls, magentoMs, slowest… }. */
 const mgTimings = {};
@@ -1250,7 +1250,7 @@ async function runMgBulk(op, categoryId = "") {
   } finally {
     const success = results.filter(r => r.ok).length;
     const failed = results.filter(r => !r.ok);
-    task.finish({ msg: `${success} of ${skus.length} products updated.${failed.length ? ` ${failed.length} failed: ${failed.slice(0, 3).map(r => `${r.sku}: ${r.error}`).join("; ")}.` : ""}${stopped ? ` ${stopped}` : ""}`, type: stopped || failed.length ? "error" : "success" });
+    task.finish({ msg: `${success} of ${skus.length} products updated.${failed.length ? ` ${failed.length} failed: ${failed.map(r => `${r.sku}: ${r.error}`).join("; ")}.` : ""}${stopped ? ` ${stopped}` : ""}`, type: stopped || failed.length ? "error" : "success" });
   }
 }
 
@@ -1916,6 +1916,12 @@ function renderMgCategoryDetail() {
   head.className = "mg-cat-detail-head";
   head.append(createMgCategoryNameBlock(category), createMgCategoryUrlBlock(category));
 
+  const importButton = document.createElement('button');
+  importButton.type = 'button';
+  importButton.className = 'btn';
+  importButton.textContent = 'Add Style #s';
+  importButton.onclick = () => openMgCategoryStyleImport(category);
+  head.append(importButton);
   el.replaceChildren(head, createMgCategoryProductsSection());
   const scroller = el.querySelector(".mg-cat-products");
   if (scroller) { scroller.scrollLeft = scrollLeft; scroller.scrollTop = scrollTop; }
@@ -2207,9 +2213,23 @@ async function removeMgCategoryProducts(products) {
   const skus = [...new Set(products.map(p => p.sku))];
   if (!skus.length || skus.some(sku => !mgRequireUniqueSku(sku))) return;
   if (!confirm(`Remove ${skus.length} selected products from "${category.name}"?`)) return;
-  const task = startBackgroundTask({ key, title: `Removing ${skus.length} products from "${category.name}"`, category: "inventory", total: skus.length });
+  // Follow parent IDs, so duplicate names and deeper descendants are handled correctly.
+  const descendants = [];
+  for (const candidate of mgCategoryById.values()) {
+    const visited = new Set([String(candidate.id)]);
+    let parent = candidate.parentId;
+    while (parent && !visited.has(String(parent))) {
+      if (String(parent) === String(id)) { descendants.push(candidate); break; }
+      visited.add(String(parent));
+      parent = mgCategoryById.get(String(parent))?.parentId;
+    }
+  }
+  const includeChildren = descendants.length && confirm(`Also remove these ${skus.length} products from all ${descendants.length} subcategories under "${category.name}" (including deeper subcategories)?\n\nOK: remove from this category and its subcategories.\nCancel: remove from this category only.`);
+  const targets = includeChildren ? descendants : [];
+  const task = startBackgroundTask({ key, title: `Removing ${skus.length} products from "${category.name}"${includeChildren ? " and subcategories" : ""}`, category: "inventory", total: skus.length * (1 + targets.length) });
   if (!task) return;
   const results = [];
+  const childResults = [];
   let stopped = "";
   renderMgCategoryDetail();
   try {
@@ -2238,11 +2258,28 @@ async function removeMgCategoryProducts(products) {
       }
       task.update({ completed: results.length });
     }
+    for (const child of targets) {
+      for (let i = 0; i < skus.length; i += 25) {
+        const batch = skus.slice(i, i + 25);
+        const response = await callMagento("bulk", { skus: batch, op: "removeCategory", categoryId: child.id });
+        const checked = mgBulkResults(batch, response);
+        childResults.push(...checked.map(r => ({ ...r, category: child.path || child.name })));
+        for (const result of checked.filter(r => r.ok)) {
+          const product = mgIndex?.get(result.sku);
+          const assigned = product?.categoryIds?.some(c => String(c) === String(child.id));
+          if (product) product.categoryIds = (product.categoryIds ?? []).filter(c => String(c) !== String(child.id));
+          if (assigned) child.productCount = Math.max(0, child.productCount - 1);
+        }
+        task.update({ completed: results.length + childResults.length });
+      }
+    }
   } catch (err) {
     stopped = err.message || "Connection lost; refresh before retrying the remaining products.";
   } finally {
     const removed = results.filter(r => r.ok).length;
     const failed = results.filter(r => !r.ok);
+    const childFailed = childResults.filter(r => !r.ok);
+    const childSummary = targets.length ? ` Subcategories: ${childResults.filter(r => r.ok).length} of ${skus.length * targets.length} removals confirmed.${childFailed.length ? ` Failed: ${childFailed.map(r => `${r.sku} (${r.category}): ${r.error}`).join("; ")}.` : ""}` : "";
     // Deletion changes server paging offsets. Restart only the category still on screen.
     if (getCurrentAppView() === "magento" && mgSubview === "categories" && mgCatSelectedId === id) {
       const selected = new Set(mgCatPicked);
@@ -2253,7 +2290,7 @@ async function removeMgCategoryProducts(products) {
         stopped ||= `Refresh the category list: ${err.message}`;
       }
     }
-    task.finish({ msg: `${removed} of ${skus.length} removed from "${category.name}".${failed.length ? ` ${failed.length} failed: ${failed.slice(0, 3).map(r => `${r.sku}: ${r.error}`).join("; ")}.` : ""}${stopped ? ` ${stopped}` : ""}`, type: stopped || failed.length ? "error" : "success" });
+    task.finish({ msg: `${removed} of ${skus.length} removed from "${category.name}".${failed.length ? ` ${failed.length} failed: ${failed.map(r => `${r.sku}: ${r.error}`).join("; ")}.` : ""}${childSummary}${stopped ? ` ${stopped}` : ""}`, type: stopped || failed.length || childFailed.length ? "error" : "success" });
     if (getCurrentAppView() === "magento" && mgSubview === "categories") renderMgCategoriesTable();
   }
 }

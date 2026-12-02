@@ -13340,3 +13340,10 @@ body.is-po-detail-open .toolbar { display: none !important; }
 #notifBtn.has-running-tasks { color: var(--accent); }
 @keyframes notif-task-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .notif-task-spinner { animation: none; } }
+
+/* Paste/import grouped styles into a Magento category. */
+.mg-category-style-import { width: min(680px, 90vw); max-height: 85vh; overflow: auto; padding: 24px; border: 1px solid #ddd; border-radius: 12px; }
+.mg-category-style-import::backdrop { background: #0006; }
+.mg-category-style-import textarea { display: block; width: 100%; box-sizing: border-box; margin: 16px 0; padding: 10px; }
+.mg-category-style-import pre { white-space: pre-wrap; max-height: 240px; overflow: auto; }
+.mg-category-style-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
