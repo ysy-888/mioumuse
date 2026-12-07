@@ -80,7 +80,7 @@ const REPORT_CSS = `
   .meta-qty .qty.total + .qty:not(.total) { padding-left: 14px; border-left: 1px solid #c9ced4; }
   /* What a count is made of, under it: small white chips, an icon or label and a number. */
   .meta .meta-breakdown { display: flex; gap: 6px; margin-top: 2px; }
-  /* Label and number on one baseline (CG lines up with its number; the camera sits on it). */
+  /* The count and method icon share one baseline. */
   .meta .meta-chip { display: inline-block; white-space: nowrap; line-height: 1.2; }
   .meta .meta-chip-label { display: inline; margin-right: 2px; font-size: 6.5px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: #6b7280; }
   .meta .meta-chip-label .report-camera { width: 8px; height: 8px; vertical-align: -1px; }
@@ -146,6 +146,10 @@ const REPORT_CSS = `
   .method { display: inline-block; padding: 1px 8px; border-radius: 9px; font-size: 9.5px; font-weight: 700; white-space: nowrap; }
   .method.photoshoot { background: none; color: #4b5563; padding-inline: 0; }
   .report-camera { display: inline-block; vertical-align: middle; }
+  .report-camera[data-shoot-method="photoshoot"] { color: #171b24; }
+  .report-camera[data-shoot-method="cg"] { color: #7b8490; }
+  .meta .meta-chip:has([data-shoot-method="photoshoot"]) .meta-chip-value { color: #171b24; font-weight: 800; }
+  .meta .meta-chip:has([data-shoot-method="cg"]) .meta-chip-value { color: #7b8490; font-weight: 500; }
   .method.cg { background: none; color: #4b5563; padding-inline: 0; }
   .method.none { background: none; padding-left: 0; color: #8b929c; font-weight: 500; }
   .method-sub { margin-top: 2px; color: #4b5563; font-size: 9px; white-space: nowrap; }
@@ -171,7 +175,11 @@ const REPORT_CSS = `
   tr.set-first td.style-no::before { top: 50%; bottom: -1px; border-top: 1.5px solid #b3b9c2; border-top-left-radius: 5px; }
   tr.set-mid td.style-no::before { top: -1px; bottom: -1px; }
   tr.set-last td.style-no::before { top: -1px; bottom: 50%; border-bottom: 1.5px solid #b3b9c2; border-bottom-left-radius: 5px; }
-  .color-count { display: inline-block; margin-left: 5px; padding: 0 5px; border: 1px solid #d4d8dd; border-radius: 8px; background: #f6f7f9; color: #4b5563; font-size: 7.5px; font-weight: 700; line-height: 11px; vertical-align: 1px; font-variant-numeric: tabular-nums; }
+  .report-color { display: inline-grid; grid-template-columns: 25px minmax(0, 1fr); align-items: center; gap: 4px; max-width: 100%; }
+  .report-color > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+  .color-count-slot { text-align: right; }
+  .color-count.is-missing-photos { background: #fef3c7; border-color: #f5c56b; color: #92400e; }
+  .color-count { display: inline-block; padding: 0 5px; border: 1px solid #d4d8dd; border-radius: 8px; background: #f6f7f9; color: #4b5563; font-size: 7.5px; font-weight: 700; line-height: 11px; vertical-align: 1px; font-variant-numeric: tabular-nums; }
   .set-tag { display: inline-block; margin-left: 5px; padding: 0 4px; border-radius: 3px; background: #fbe5ee; color: #a3365f; font-size: 7.5px; font-weight: 700; letter-spacing: 0.06em; vertical-align: 1px; }
   header .meta { margin: 0; justify-content: end; grid-template-columns: none; grid-auto-flow: column; }
 `;
@@ -184,7 +192,7 @@ function escapeReportHtml(value) {
 /**
  * Each row's thumbnail ("" when it has no photo). Every one means reading a
  * full-size photo from the image folder and shrinking it, so a long list
- * (Need to Shoot) takes a while: a few at a time, with a running count.
+ * (Need to Shoot) loads a few photos at a time.
  * Thumbnails already made for the tables are reused.
  */
 async function loadReportThumbs(rows) {
@@ -193,15 +201,10 @@ async function loadReportThumbs(rows) {
   // No model photos yet: the sample photo stands in.
   const todo = rows.map((r, i) => i).filter(i => hasModel(rows[i]) || hasSamplePhoto(rows[i].styleNo, rows[i].color));
   let next = 0;
-  let done = 0;
   const worker = async () => {
     while (next < todo.length) {
       const i = todo[next++];
       thumbs[i] = await (hasModel(rows[i]) ? getStyleThumbUrl : getSampleThumbUrl)(rows[i].styleNo, rows[i].color).catch(() => "");
-      done++;
-      if (todo.length > 12 && (done % 5 === 0 || done === todo.length)) {
-        showIndicator(`Loading photos ${done} / ${todo.length}…`);
-      }
     }
   };
   await Promise.all(Array.from({ length: Math.min(6, todo.length) }, worker));
@@ -230,7 +233,7 @@ async function printReport({ fileTitle, title, titleLabel = "", subtitle = "", m
     showIndicator("Nothing to export", "error");
     return;
   }
-  showIndicator(photos ? "Preparing the report (loading photos)…" : "Preparing the report…");
+  showIndicator("Preparing the report…");
 
   // Photos come from the linked image folder, as small thumbnails.
   const thumbs = photos ? await loadReportThumbs(rows) : [];
@@ -469,7 +472,7 @@ function reportNeedGroupKey(r) {
  * Description, Type, Available, Shoot, Notes. `rows` is the report's rows (a
  * set's SET tag only shows when another of its pieces is in the report).
  */
-function reportStyleColumns(rows) {
+function reportStyleColumns(rows, { leadingSet = false } = {}) {
   const setCounts = new Map();
   rows.forEach(r => {
     const key = reportSetKey(r);
@@ -480,13 +483,17 @@ function reportStyleColumns(rows) {
     styleNo: {
       label: "Style #",
       bracket: true,
-      cell: r => ({ html: escapeReportHtml(r.styleNo) + (inSet(r) ? '<span class="set-tag">SET</span>' : ""), className: "strong" }),
+      cell: r => {
+        const tag = inSet(r) ? '<span class="set-tag">SET</span>' : "";
+        const styleNo = escapeReportHtml(r.styleNo);
+        const html = leadingSet ? `<span class="report-style-number"><span>${tag}</span><span>${styleNo}</span></span>` : styleNo + tag;
+        return { html, className: "strong" };
+      },
     },
     // With how many colours the style comes in (Cancelled on N41 not
     // counted; only when 2 or more), as beside the Color in the app.
     color: { label: "Color", cell: r => {
-      const n = getLiveColorCount(r.styleNo);
-      return { text: r.color, html: escapeReportHtml(r.color) + (n > 1 ? `<span class="color-count">${n}</span>` : ""), className: "nowrap" };
+      return { text: r.color, html: reportColorHtml(r), className: "nowrap" };
     } },
     sample: { label: "Sample", className: "center", cell: r => ({ text: getSampleStatusLabel(r.sampleStatus) || "–", className: "nowrap center" }) },
     description: { label: "Description", cell: r => ({ text: r.description, className: "desc" }) },
@@ -507,6 +514,14 @@ function reportStyleColumns(rows) {
   };
 }
 
+function reportColorHtml(row) {
+  const count = getLiveColorCount(row.styleNo);
+  const missingPhotos = count > 1 && typeof hasMissingColorPhotos === "function" && hasMissingColorPhotos(row.styleNo);
+  const label = `${count} color options${missingPhotos ? " · Some colors are missing model photos" : ""}`;
+  const badge = count > 1 ? `<span class="color-count${missingPhotos ? " is-missing-photos" : ""}" aria-label="${label}">${count}</span>` : "";
+  return `<span class="report-color"><span class="color-count-slot">${badge}</span><span>${escapeReportHtml(row.color)}</span></span>`;
+}
+
 /** A row's Available month as the pill (amber when it disagrees with the PO), "–" without one. */
 function reportAvailableHtml(r) {
   return r.availableDate
@@ -514,26 +529,18 @@ function reportAvailableHtml(r) {
     : "–";
 }
 
-/**
- * Photoshoot or CG as a pill. A scheduled one carries its shoot's date and
- * name underneath, a finished one says Shot / Done (CG) and when.
- */
-/** The camera that stands for Photoshoot in the reports (the Shoot column, Need to Shoot's header). */
-const REPORT_CAMERA_SVG = '<svg class="report-camera" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Photoshoot"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z"/><circle cx="12" cy="13" r="4"/></svg>';
-
-function reportMethodHtml(r) {
-  const camera = REPORT_CAMERA_SVG;
-  const pill = (key, text) => `<span class="method ${key}"${key === "photoshoot" ? ' title="Photoshoot"' : ""}>${key === "photoshoot" ? camera : escapeReportHtml(text)}</span>`;
-  const sub = text => `<div class="method-sub">${escapeReportHtml(text)}</div>`;
-  const status = r.status;
-  if (status?.tone === "shot") return pill(status.shoots.length ? "photoshoot" : "cg", status.shoots.length ? "Photoshoot" : "CG") + sub(status.label);
-  if (r.method === "cg") return pill("cg", "CG");
-  if (r.method === "photoshoot") {
-    if (!r.shoot) return pill("photoshoot", "Photoshoot");
-    const more = status.shoots.length > 1 ? ` +${status.shoots.length - 1}` : "";
-    return pill("photoshoot", "Photoshoot") + sub(`${r.shoot.date ? formatReportDate(r.shoot.date) : "No date"} · ${getPhotoshootTitle(r.shoot)}${more}`);
-  }
-  return status ? pill("none", "To decide") : "";
+function reportMethodHtml(r, { iconOnly = false } = {}) {
+  const { status } = r;
+  const method = status?.tone === "shot" ? status.method || "photoshoot" : r.method;
+  if (!method) return !iconOnly && status ? '<span class="method none">To decide</span>' : "";
+  const icon = shootMethodIcon(method, { report: true });
+  const pill = `<span class="method ${method}">${icon}</span>`;
+  if (iconOnly) return pill;
+  if (status?.tone === "shot") return `${pill}<div class="method-sub">${escapeReportHtml(status.label)}</div>`;
+  if (!r.shoot || method !== "photoshoot") return pill;
+  const more = status?.shoots.length > 1 ? ` +${status.shoots.length - 1}` : "";
+  const date = r.shoot.date ? formatReportDate(r.shoot.date) : "No date";
+  return `${pill}<div class="method-sub">${escapeReportHtml(`${date} · ${getPhotoshootTitle(r.shoot)}${more}`)}</div>`;
 }
 
 /** The same as words, for a CSV. */
@@ -569,49 +576,81 @@ function exportNeedCsv() {
   showIndicator(`Exported ${rows.length} ${rows.length === 1 ? "style" : "styles"}`, "success");
 }
 
-/** Need to Shoot as a printable list, laid out like a shoot's report. */
-function exportNeedPdf() {
-  const rows = getNeedExportRows();
-  const cols = reportStyleColumns(rows);
-  // As the page: a Total box, then one per Available month (undated rows in
-  // "No date", so the months add up to the total). In each, Styles, Outfits
-  // and Colors (js/photoshoots.js), with Photoshoot (the camera) / CG
-  // chips under each.
-  const boxes = needCountBoxes(rows);
-  const meta = boxes.flatMap(box => STYLE_COUNT_KINDS.map(kind => [kind.label, kind.count(box.rows).toLocaleString(), {
+const SHOOT_LIST_REPORT_CSS = `
+  .report-style-number { display: inline-grid; grid-template-columns: 28px minmax(0, 1fr); gap: 4px; align-items: center; }
+  .report-style-number > span:first-child { text-align: right; }
+  .report-style-number .set-tag { margin-left: 0; }
+  table.shooting-list th.style-number-heading { padding-left: 48px; }
+  table.shooting-list th.color-heading { padding-left: 35px; }
+  table.shooting-list td.photo:has(+ td.check) { padding-right: 2px; }
+  table.shooting-list td.photo:has(+ td.check) > :is(img, .none) { margin-left: auto; }
+  table.shooting-list td.check { text-align: left; padding-inline: 3px 0; }
+  .need-sample-pills { display: inline-flex; gap: 3px; }
+  .need-sample-pills .sample-check { display: inline-flex; align-items: center; gap: 3px; padding: 2px 4px; border: 1px solid #c3c8cf; border-radius: 999px; color: #69717d; font-size: 9px; font-weight: 700; }
+  .need-sample-pills .sample-check.is-unavailable { border: 1px dashed #bdc3ca; background: #fff; color: #737a84; }
+  .need-sample-pills .sample-check.is-available { border-color: #c5cbd2; background: #eef0f2; color: #272d36; }
+  .sample-check.is-on .need-sample-box { background: #374151; border-color: #374151; color: #fff; }
+  .need-sample-box { display: inline-grid; place-items: center; width: 10px; height: 10px; border: 1px solid currentColor; border-radius: 2px; }
+  .sample-check.is-on .need-sample-box::after { content: ''; width: 3px; height: 5px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-1px) rotate(45deg); }
+  /* In the header, right of the title: the boxes wrap onto more lines, right-aligned. */
+  header .meta { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: stretch; gap: 6px; margin: 0; }
+  header > div:first-child { flex: 0 0 auto; }
+  header h1 { white-space: nowrap; }
+  .meta .meta-group { gap: 2px; padding: 4px 8px 5px; border-radius: 6px; background: #eef0f3; }
+  .meta .meta-group:first-child { background: #e3e6ea; }
+  .meta .meta-group-items { flex-direction: row; gap: 4px; }
+  /* Each of Styles / Outfits / Colors, with its Photoshoot / CG counts, in its own white box. */
+  .meta-group-items > div { align-items: flex-start; padding: 3px 6px 4px; border: 1px solid #d4d8dd; border-radius: 4px; background: #fff; }
+  .meta-group-items > div > span:not(.meta-breakdown) { font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .meta .meta-group-label { color: #1a1a18; font-weight: 800; }
+  .meta .meta-chip-value { color: #6b7280; font-weight: 600; }
+`;
+
+function shootListReportCounts(rows) {
+  return needCountBoxes(rows).flatMap(box => STYLE_COUNT_KINDS.map(kind => [kind.label, kind.count(box.rows).toLocaleString(), {
     group: box.label,
-    breakdown: countByNeedMethod(box.rows, kind).map(p => ({
-      label: p.label,
-      html: p.key === "photoshoot" ? REPORT_CAMERA_SVG : undefined,
-      value: p.value.toLocaleString(),
+    breakdown: countByNeedMethod(box.rows, kind).map(({ key, label, value }) => ({
+      label,
+      html: shootMethodIcon(key, { report: true }),
+      value: value.toLocaleString(),
     })),
   }]));
+}
+
+function shootListReportColumns(rows, { checkbox = false, method = false } = {}) {
+  const cols = reportStyleColumns(rows, { leadingSet: true });
+  const shot = { label: "", width: 23, cell: () => ({ html: '<span role="img" aria-label="Shot checkbox">☐</span>', className: "check" }) };
+  const shoot = { label: "Shoot", className: "center", cell: r => ({ html: reportMethodHtml(r, { iconOnly: true }), className: "center" }) };
+  const sample = {
+    label: "Sample Status", width: 154, className: "center",
+    cell: r => ({ html: needSampleStatusPillsHtml(r.style), className: "nowrap center" }),
+  };
+  return [
+    ...(checkbox ? [shot] : []),
+    { ...cols.styleNo, width: 146, className: "style-number-heading" },
+    { ...cols.color, width: 160, className: "color-heading" },
+    sample, cols.availableIhd, cols.type,
+    ...(method ? [shoot] : []),
+    { ...cols.notes, width: 195 },
+  ];
+}
+
+/** Need to Shoot as a printable list. */
+function exportNeedPdf() {
+  const rows = getNeedExportRows();
   printReport({
     fileTitle: `Need to Shoot ${todayYmd()}`,
     rowsPerPage: 8,
     title: "Need to Shoot",
     metaInHeader: true,
-    meta,
-    extraCss: `
-      /* In the header, right of the title: the boxes wrap onto more lines, right-aligned. */
-      header .meta { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: stretch; gap: 6px; margin: 0; }
-      header > div:first-child { flex: 0 0 auto; }
-      header h1 { white-space: nowrap; }
-      .meta .meta-group { gap: 2px; padding: 4px 8px 5px; border-radius: 6px; background: #eef0f3; }
-      .meta .meta-group:first-child { background: #e3e6ea; }
-      .meta .meta-group-items { flex-direction: row; gap: 4px; }
-      /* Each of Styles / Outfits / Colors, with its Photoshoot / CG counts, in its own white box. */
-      .meta-group-items > div { align-items: flex-start; padding: 3px 6px 4px; border: 1px solid #d4d8dd; border-radius: 4px; background: #fff; }
-      .meta-group-items > div > span:not(.meta-breakdown) { font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
-      .meta .meta-group-label { color: #1a1a18; font-weight: 800; }
-      .meta .meta-chip-value { color: #6b7280; font-weight: 600; }
-    `,
+    meta: shootListReportCounts(rows),
+    extraCss: SHOOT_LIST_REPORT_CSS,
     landscape: true,
     photos: reportHasPhotos(),
     rows,
     groupKey: reportNeedGroupKey,
     setKey: reportSetKey,
-    columns: [cols.styleNo, cols.color, cols.availableIhd, cols.type, cols.shoot, cols.sample, { ...cols.notes, width: 320 }],
+    columns: shootListReportColumns(rows, { method: true }),
   });
 }
 
@@ -694,14 +733,13 @@ async function exportShootPdf(id, order = "") {
   const rows = orderLabel
     ? shootStylesInOrder(shoot, order).map(s => styleExportFields(s.styleNo, s.color))
     : getShootExportRows(shoot);
-  const cols = reportStyleColumns(rows);
 
   let extraHtml = "";
   let urls = null;
   let missing = [];
   if (rows.length && isSamplePhotoReadable()) {
     const cards = rows.map(r => ({ styleNo: r.styleNo, color: r.color, entry: sampleSetPhotoEntry(r.styleNo, r.color) }));
-    urls = await loadPhotocardImages(cards, getSamplePhotoFile, "report");
+    urls = await loadPhotocardImages(cards, getSamplePhotoFile);
     extraHtml = shootPhotoPagesHtml(shoot, rows, urls);
     missing = rows.filter(r => !urls.get(styleImageKey(r.styleNo, r.color))).map(r => `${r.styleNo} ${r.color}`);
   }
@@ -717,9 +755,7 @@ async function exportShootPdf(id, order = "") {
       ["Type", getPhotoshootTypeLabel(shoot.type)],
       ["Model", shoot.model || "—"],
       ["Status", shoot.status === "complete" ? "Complete" : "Planned"],
-      // On one shaded box: Styles, Outfits, Colors (STYLE_COUNT_KINDS,
-      // js/photoshoots.js), then how many are TOP / SHOW / PP / None.
-      ...STYLE_COUNT_KINDS.map(kind => [kind.label, String(kind.count(shoot.styles)), { qty: true, total: true }]),
+      ...shootListReportCounts(rows.map(row => ({ ...row, method: "photoshoot" }))),
       ...countSampleStatuses(rows).map(s => [s.label, String(s.count), { qty: true }]),
     ],
     metaInHeader: true,
@@ -729,16 +765,9 @@ async function exportShootPdf(id, order = "") {
     rows,
     groupKey: reportGroupKey,
     setKey: reportSetKey,
-    columns: [
-      { label: "Shot", cell: () => ({ text: "☐", className: "check" }) },
-      { label: "#", cell: r => ({ text: String(rows.indexOf(r) + 1), className: "nowrap" }) },
-      cols.styleNo, cols.color, cols.availableIhd, cols.sample,
-      // The description in light gray here.
-      { ...cols.description, cell: r => ({ ...cols.description.cell(r), className: "desc muted" }) },
-      cols.type, cols.notes,
-    ],
+    columns: shootListReportColumns(rows, { checkbox: true }),
     extraHtml,
-    extraCss: extraHtml ? SHOOT_PHOTO_PAGE_CSS : "",
+    extraCss: SHOOT_LIST_REPORT_CSS + (extraHtml ? SHOOT_PHOTO_PAGE_CSS : ""),
   });
   if (!rows.length) return;
   if (!urls) showIndicator("Link the sample photo folder to add the photo pages", "error");
@@ -749,7 +778,7 @@ async function exportShootPdf(id, order = "") {
 // ── A shoot's photo pages ────────────────────────────────────────────────────
 //
 // After the list: each style's sample photo (js/sample-photos.js), big, in
-// the list's order and numbered as it is. Landscape, eight to a page in four
+// the list's order. Landscape, eight to a page in four
 // columns of two, read down each column. A set's pieces are one column, top
 // over bottom, in one outline with one SET pill; the rest fill the columns
 // in turn. A set never splits across columns or pages.
@@ -798,14 +827,14 @@ function shootPhotoPagesHtml(shoot, rows, urls) {
     slot += isSet ? Math.ceil(need / SHOOT_PHOTO_ROWS) * SHOOT_PHOTO_ROWS : 1;
   });
 
-  const card = ({ row: r, no }) => {
+  const card = ({ row: r }) => {
     const url = urls.get(styleImageKey(r.styleNo, r.color));
     const sample = getSampleStatusLabel(r.sampleStatus);
     return `<div class="sp-card">
       <div class="sp-photo">${url ? `<img src="${url}" alt="">` : `<div class="sp-missing">No sample photo</div>`}</div>
       <div class="sp-label">
-        <div class="sp-line"><span class="sp-no">#${no}</span><span class="sp-style">${escapeReportHtml(r.styleNo)}</span><span class="sp-sample${sample ? "" : " is-none"}">${escapeReportHtml(sample || "No sample")}</span></div>
-        <div class="sp-color">${escapeReportHtml(r.color)}</div>
+        <div class="sp-line"><span class="sp-style">${escapeReportHtml(r.styleNo)}</span><span class="sp-sample${sample ? "" : " is-none"}">${escapeReportHtml(sample || "No sample")}</span></div>
+        <div class="sp-color">${reportColorHtml(r)}</div>
       </div>
     </div>`;
   };
@@ -839,7 +868,6 @@ const SHOOT_PHOTO_PAGE_CSS = `
   .sp-missing { color: #9aa0a8; font-size: 10px; }
   .sp-label { flex: 0 0 auto; padding: 5px 8px 6px; border-top: 1px solid #e5e7eb; }
   .sp-line { display: flex; align-items: center; gap: 6px; }
-  .sp-no { color: #8b929c; font-size: 10px; font-weight: 600; font-variant-numeric: tabular-nums; }
   .sp-style { font-size: 12px; font-weight: 700; letter-spacing: 0.02em; }
   .sp-sample { margin-left: auto; padding: 1px 6px; border-radius: 5px; background: #eef0f3; color: #4b5563; font-size: 9px; font-weight: 700; letter-spacing: 0.04em; white-space: nowrap; }
   .sp-sample.is-none { background: none; color: #9aa0a8; font-weight: 500; }
@@ -875,10 +903,10 @@ function photocardPieceName(styleNo, color) {
   return test(category) || test(text) || "TOP";
 }
 
-/** A piece's photo #4 (or, with no file numbered 4, its fourth photo), or null. */
+/** A piece's photo #4, fourth photo, or first available photo. */
 function photocardPhotoEntry(styleNo, color) {
   const entries = getStyleImageEntries(styleNo, color);
-  return entries.find(e => e.num === PHOTOCARD_PHOTO_NUM) ?? entries[PHOTOCARD_PHOTO_NUM - 1] ?? null;
+  return entries.find(e => e.num === PHOTOCARD_PHOTO_NUM) ?? entries[PHOTOCARD_PHOTO_NUM - 1] ?? entries[0] ?? null;
 }
 
 /**
@@ -911,8 +939,26 @@ async function loadPhotocardImage(entry, readFile = getStyleImageFile) {
  */
 function buildPhotocards(shoot, { copies = PHOTOCARD_COPIES, entryOf = photocardPhotoEntry } = {}) {
   const cards = [];
-  groupBySet(shoot.styles ?? []).forEach(block => {
-    if (!styleSetKey(block[0].styleNo, block[0].color)) return; // not a set
+  const shootBlocks = groupBySet(shoot.styles ?? []).filter(block => styleSetKey(block[0].styleNo, block[0].color));
+  const shootSetColors = new Set(shootBlocks.map(([piece]) => styleSetKey(piece.styleNo, piece.color)));
+  const visitedSets = new Set();
+  const extraBlocks = new Map();
+  shootBlocks.forEach(([piece]) => {
+    const set = styleFamilyKey(piece.styleNo);
+    if (visitedSets.has(set)) return;
+    visitedSets.add(set);
+    for (const styleNo of getStyleSetPieces(piece.styleNo)) {
+      for (const style of getStyleColors(styleNo)) {
+        if (!style.color.trim() || isCancelledStatus(style.status)) continue;
+        const key = styleSetKey(style.styleNo, style.color);
+        if (shootSetColors.has(key)) continue;
+        if (!extraBlocks.has(key)) extraBlocks.set(key, []);
+        extraBlocks.get(key).push(style);
+      }
+    }
+  });
+
+  [...shootBlocks, ...extraBlocks.values()].forEach(block => {
     const color = block[0].color;
     const byOrder = (a, b) => PHOTOCARD_PIECE_ORDER.indexOf(a.name) - PHOTOCARD_PIECE_ORDER.indexOf(b.name) || a.styleNo.localeCompare(b.styleNo);
     // The back lists the whole set in this colour, even a piece not in the shoot.
@@ -931,19 +977,15 @@ function buildPhotocards(shoot, { copies = PHOTOCARD_COPIES, entryOf = photocard
 }
 
 /** Each card's photo, loaded once (4 at a time): styleImageKey → object URL ("" if unreadable). */
-async function loadPhotocardImages(cards, readFile, what) {
+async function loadPhotocardImages(cards, readFile) {
   const urls = new Map();
   const todo = [...new Set(cards.filter(c => c.entry).map(c => styleImageKey(c.styleNo, c.color)))];
   const entryOf = new Map(cards.map(c => [styleImageKey(c.styleNo, c.color), c.entry]));
-  showIndicator(`Preparing the ${what} (loading photos)…`);
   let next = 0;
-  let done = 0;
   const worker = async () => {
     while (next < todo.length) {
       const key = todo[next++];
       urls.set(key, await loadPhotocardImage(entryOf.get(key), readFile));
-      done++;
-      if (todo.length > 4) showIndicator(`Loading photos ${done} / ${todo.length}…`);
     }
   };
   await Promise.all(Array.from({ length: Math.min(4, todo.length) }, worker));
@@ -965,8 +1007,6 @@ const PHOTOCARD_CSS = `
      than the card (3.5 × 5), so it fills the height with thin white strips
      at the sides. */
   .card img.photo { display: block; width: 100%; height: 100%; object-fit: contain; object-position: center; }
-  .card .missing { width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; background: #f3f4f6; color: #6b7280; font-size: 11pt; text-align: center; }
-  .card .missing b { color: #1a1a18; font-size: 14pt; }
   .card.back { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 0.3in; }
   .card.back img.logo { width: 2.3in; height: auto; margin-bottom: 0.32in; }
   .card.back .pieces { font-size: 13pt; line-height: 1.6; letter-spacing: 0.04em; }
@@ -994,22 +1034,25 @@ async function exportShootPhotocards(id) {
     showIndicator("Link the model photo folder to print photocards", "error");
     return;
   }
-  const cards = buildPhotocards(shoot);
-  if (!cards.length) {
+  const pieces = buildPhotocards(shoot);
+  if (!pieces.length) {
     showIndicator("No sets in this shoot", "error");
     return;
   }
 
   // Each piece's photo once, though it's on two cards.
-  const urls = await loadPhotocardImages(cards, getStyleImageFile, "photocards");
+  const urls = await loadPhotocardImages(pieces, getStyleImageFile);
+  const cards = pieces.filter(card => urls.get(styleImageKey(card.styleNo, card.color)));
+  if (!cards.length) {
+    showIndicator("No model photos available for photocards", "error");
+    return;
+  }
 
   const logo = new URL("logo.svg", location.href).href;
   const place = (i, mirrored) => `c${mirrored ? 1 - (i % 2) : i % 2} r${Math.floor(i / 2)}`;
   const front = (card, i) => {
     const url = urls.get(styleImageKey(card.styleNo, card.color));
-    return `<div class="card ${place(i, false)}">${url
-      ? `<img class="photo" src="${url}" alt="">`
-      : `<div class="missing"><b>${escapeReportHtml(card.styleNo)}</b>${escapeReportHtml(card.color)}<span>No photo #${PHOTOCARD_PHOTO_NUM}</span></div>`}</div>`;
+    return `<div class="card ${place(i, false)}"><img class="photo" src="${url}" alt=""></div>`;
   };
   // Backs are mirrored left to right, so after a long-edge flip each one is behind its front.
   const back = (card, i) => `<div class="card back ${place(i, true)}">
@@ -1026,9 +1069,7 @@ async function exportShootPhotocards(id) {
   const fileTitle = `${shootFileBase(shoot)} Photocards`;
   const html = `<!doctype html><html><head><meta charset="utf-8"><title>${escapeReportHtml(fileTitle)}</title><style>${PHOTOCARD_CSS}</style></head><body>${sheets.join("")}</body></html>`;
 
-  const missing = new Set(cards.filter(c => !urls.get(styleImageKey(c.styleNo, c.color))).map(c => `${c.styleNo} ${c.color}`));
   await printHtml(html, fileTitle);
-  if (missing.size) showIndicator(`No photo #${PHOTOCARD_PHOTO_NUM} for ${[...missing].join(", ")}`, "error");
   setTimeout(() => urls.forEach(url => url && URL.revokeObjectURL(url)), 60 * 1000);
 }
 

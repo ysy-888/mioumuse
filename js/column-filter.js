@@ -212,7 +212,7 @@ function renderColumnFilterList() {
     list.innerHTML = '<div class="column-filter-empty">Nothing to filter yet</div>';
     return;
   }
-  list.replaceChildren(...options.map(({ key, label, count }) => {
+  list.replaceChildren(...options.map(({ key, label, count, icon }) => {
     const row = document.createElement("label");
     row.className = "column-filter-option";
     const cb = document.createElement("input");
@@ -223,7 +223,8 @@ function renderColumnFilterList() {
     });
     const text = document.createElement("span");
     text.className = "column-filter-option-label";
-    text.textContent = label;
+    if (icon) text.innerHTML = icon;
+    text.append(document.createTextNode(label));
     row.append(cb, text);
     if (count != null) {
       const n = document.createElement("span");

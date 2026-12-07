@@ -55,7 +55,7 @@ function describeShootStatus(styleNo, color) {
   if (entry.shotShootId === CG_SHOOT_ID) {
     // Marked complete by hand: made in Photoshop or with AI.
     const date = formatLongDate(entry.shotAt.slice(0, 10));
-    return { tone: "shot", label: `Done (CG) · ${date}`, short: `CG ${formatShootDateShort(entry.shotAt)}`, shoots: [] };
+    return { tone: "shot", label: `Done (No Photoshoot) · ${date}`, short: formatShootDateShort(entry.shotAt), method: "cg", shoots: [] };
   }
   if (entry.shotShootId) {
     const shoot = getPhotoshootById(entry.shotShootId);
@@ -74,7 +74,31 @@ function describeShootStatus(styleNo, color) {
     };
   }
   const method = getShootMethod(styleNo, color);
-  return { tone: "needed", label: method === "cg" ? "CG" : method === "photoshoot" ? "Photoshoot · not scheduled" : "To decide", shoots: [] };
+  if (method === "cg" && entry.generatedAt) {
+    return { tone: "generated", method, label: "Generated", shoots: [] };
+  }
+  return { tone: "needed", method, label: method === "cg" ? getShootMethodLabel(method) : method === "photoshoot" ? "Photoshoot · not scheduled" : "To decide", shoots: [] };
+}
+
+function createCgProductionButton(styleNo, color, generated, onDone) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "shoot-pick";
+  button.textContent = generated ? "Confirmed" : "Generated";
+  button.setAttribute("aria-label", `${button.textContent}: ${styleNo} ${color}`);
+  button.addEventListener("click", async event => {
+    event.stopPropagation();
+    button.disabled = true;
+    try {
+      await advanceCgProduction(styleNo, color, generated);
+      showIndicator(`${styleNo} ${color} ${generated ? "marked complete" : "marked generated"}`, "success");
+      onDone();
+    } catch (err) {
+      showIndicator(err.message || "Couldn't save CG status.", "error");
+      button.disabled = false;
+    }
+  });
+  return button;
 }
 
 const SHOOT_REASON_ICON_PATHS = {
@@ -120,11 +144,13 @@ function createShootTypePill(styleNo, color) {
 }
 
 const SHOOT_ADD_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
-/** Photoshoot / CG buttons: a camera, and the letters CG. */
-const SHOOT_METHOD_ICONS = {
-  photoshoot: '<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3.5"/></svg>',
-  cg: '<span class="shoot-pick-text" aria-hidden="true">CG</span>',
-};
+/** The camera and slashed camera used for shoot methods. */
+function shootMethodIcon(method, { size = 15, report = false } = {}) {
+  if (!SHOOT_METHOD_KEYS.includes(method)) return "";
+  const slash = method === "cg" ? '<path d="m2 2 20 20"/>' : "";
+  const attributes = report ? `role="img" aria-label="${getShootMethodLabel(method)}"` : 'aria-hidden="true"';
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" class="shoot-method-icon${report ? " report-camera" : ""}" data-shoot-method="${method}" fill="none" stroke="currentColor" stroke-width="${method === "photoshoot" ? 2.5 : 1.6}" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" ${attributes}>${SHOOT_REASON_ICON_PATHS.reshoot}${slash}</svg>`;
+}
 
 /** "MMT1290 BLACK", or "MMT1290 BLACK + 1 set piece" when its set went with it. */
 function describeShootPick(styleNo, color, count) {
@@ -133,7 +159,7 @@ function describeShootPick(styleNo, color, count) {
 
 /** What to say after a Photoshoot / CG choice (setShootMethod's result). */
 function shootMethodMessage(what, method, result) {
-  if (method === "cg") return `${what}: CG — kept out of photoshoots`;
+  if (method === "cg") return `${what}: No Photoshoot`;
   if (!method) return `${what}: back to undecided`;
   if (result.shoot) return `${what} added to ${getPhotoshootTitle(result.shoot)} (${formatShootDate(result.shoot.date)})`;
   return getNextStudioShoot() ? `${what}: Photoshoot` : `${what}: Photoshoot — no studio shoot is planned, so it joins the next one you create`;
@@ -182,7 +208,7 @@ function createShootPicker(styleNo, color, onDone, { suggested = false, menu = t
     const method = getShootMethod(styleNo, color);
     if (!method) {
       wrap.classList.add("is-waiting");
-      wrap.title = "On Need to Shoot — Photoshoot or CG?";
+      wrap.title = "On Need to Shoot — Photoshoot or No Photoshoot?";
     }
     SHOOT_METHODS.forEach(({ key, label }) => {
       const on = method === key;
@@ -191,11 +217,11 @@ function createShootPicker(styleNo, color, onDone, { suggested = false, menu = t
       btn.className = "shoot-pick shoot-pick-method";
       btn.dataset.method = key;
       // An icon; the name is in the tooltip and the label.
-      btn.innerHTML = SHOOT_METHOD_ICONS[key] ?? "";
+      btn.innerHTML = shootMethodIcon(key);
       btn.setAttribute("aria-pressed", String(on));
       const next = getNextStudioShoot();
       btn.title = on ? `${label} — click again to undo`
-        : key === "cg" ? "CG: retouched instead of shot — kept out of photoshoots"
+        : key === "cg" ? "No Photoshoot: kept out of photoshoots"
         : next ? `Photoshoot: goes into the next studio shoot — ${getPhotoshootTitle(next)}, ${formatShootDate(next.date)}`
         : "Photoshoot: no studio shoot is planned yet — it joins the next one you create";
       btn.setAttribute("aria-label", `${label}: ${styleNo} ${color}`);
@@ -203,7 +229,7 @@ function createShootPicker(styleNo, color, onDone, { suggested = false, menu = t
         const value = on ? "" : key;
         // Leaving Photoshoot takes it out of the shoot it's in (and its place in the order).
         const planned = value !== "photoshoot" ? getPlannedShootsFor(styleNo, color) : [];
-        if (planned.length && !confirm(`${styleNo} ${color} is in ${getPhotoshootTitle(planned[0])} (${formatShootDate(planned[0].date)}). Take it out${value === "cg" ? " and go with CG" : ""}?`)) return;
+        if (planned.length && !confirm(`${styleNo} ${color} is in ${getPhotoshootTitle(planned[0])} (${formatShootDate(planned[0].date)}). Take it out${value === "cg" ? " and choose No Photoshoot" : ""}?`)) return;
         run(async () => {
           const result = await setShootMethod([style], value);
           return shootMethodMessage(describeShootPick(styleNo, color, result.count), value, result);
@@ -220,7 +246,7 @@ function createShootPicker(styleNo, color, onDone, { suggested = false, menu = t
 //
 // The ⋮ after the Shoot buttons: Add to Photoshoot (a particular planned one,
 // or a new one), Mark as Complete — for pictures made in Photoshop or with
-// AI, logged as CG today on the Complete page — and, for a waiting style,
+// AI, logged as No Photoshoot today on the Complete page — and, for a waiting style,
 // Remove from Need to Shoot.
 
 function closeShootMenu() {
@@ -305,12 +331,12 @@ function openShootMenu(anchor, styleNo, color, onDone) {
       closeShootMenu();
       try {
         await markStylesCompleteCg([style]);
-        showIndicator(`${styleNo} ${color} marked complete (CG)`, "success");
+        showIndicator(`${styleNo} ${color} marked complete (No Photoshoot)`, "success");
       } catch (err) {
         showIndicator(err.message || "Couldn't mark it complete.", "error");
       }
       onDone();
-    }, { disabled: done, title: done ? "Already done" : "Made in Photoshop or with AI — logged as CG today" }),
+    }, { disabled: done, title: done ? "Already done" : "Made in Photoshop or with AI — logged as No Photoshoot today" }),
   );
   if (needsShoot(styleNo, color)) {
     menu.append(item("Remove from Need to Shoot", async () => {
@@ -343,7 +369,6 @@ function openShootMenu(anchor, styleNo, color, onDone) {
 }
 
 /** `compact`: the short label (the Shoot column, beside the camera / AI buttons). */
-const SHOOT_STATUS_CAMERA_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>';
 
 /** The Photoshoots page with that shoot open. */
 function goToPhotoshoot(id) {
@@ -365,6 +390,7 @@ function createShootStatusBadge(styleNo, color, { compact = false } = {}) {
   if (status.tone === "scheduled") el.dataset.shootType = status.shoots[0].type;
   el.textContent = compact ? status.short ?? status.label : status.label;
   if (compact) el.title = status.label;
+  if (status.method === "cg") el.insertAdjacentHTML("afterbegin", shootMethodIcon("cg", { size: 11 }));
   if (status.shoots.length) {
     el.title = (compact ? `${status.label}\n` : "") + status.shoots.map(s => `${getPhotoshootTitle(s)} · ${getPhotoshootTypeLabel(s.type)} · ${formatShootDate(s.date)}${s.model ? ` · ${s.model}` : ""}`).join("\n")
       + "\nClick to open the photoshoot";
@@ -372,7 +398,7 @@ function createShootStatusBadge(styleNo, color, { compact = false } = {}) {
     el.classList.add("is-link");
     el.setAttribute("role", "link");
     el.tabIndex = 0;
-    el.insertAdjacentHTML("afterbegin", SHOOT_STATUS_CAMERA_ICON);
+    el.insertAdjacentHTML("afterbegin", shootMethodIcon("photoshoot", { size: 11 }));
     const open = e => {
       e.preventDefault();
       e.stopPropagation();
@@ -407,8 +433,8 @@ const NEED_SORT_COLUMNS = {
   ihd: r => ihdSortValue(findStyle(r.styleNo, r.color)),
   // To decide, then Photoshoot by shoot date (not scheduled last), then CG.
   shoot: r => (!r.method ? "0" : r.method === "photoshoot" ? `1${r.nextDate || "9999"}` : "2"),
-  // TOP, SHOW, PP; none last.
-  sample: r => { const i = SAMPLE_STATUS_KEYS.indexOf(findStyle(r.styleNo, r.color)?.sampleStatus ?? ""); return i < 0 ? "" : String(i); },
+  // PP, Show, TOP; none last.
+  sample: r => { const i = NEED_SAMPLE_STATUSES.findIndex(s => s.key === needSampleKey(r)); return i < 0 ? "" : String(i); },
   added: r => r.addedAt,
 };
 
@@ -791,8 +817,13 @@ function renderNeedTable() {
         }
         case "image": td.appendChild(createStyleThumb(r.styleNo, r.color)); break;
         case "styleNo": {
-          mountSearchHighlightedText(td, r.styleNo);
-          if (setPlace.has(r)) td.appendChild(createSetTag(r.styleNo, r.color));
+          const wrap = document.createElement("span");
+          wrap.className = "need-style-number";
+          const tag = setPlace.has(r) ? createSetTag(r.styleNo, r.color) : document.createElement("span");
+          const text = document.createElement("span");
+          mountSearchHighlightedText(text, r.styleNo);
+          wrap.append(tag, text);
+          td.append(wrap);
           break;
         }
         case "type": td.appendChild(createShootTypePill(r.styleNo, r.color)); break;
@@ -803,9 +834,7 @@ function renderNeedTable() {
           wrap.className = "need-color-cell";
           const text = document.createElement("span");
           mountSearchHighlightedText(text, r.color);
-          wrap.append(text);
-          const count = createColorCountBadge(r.styleNo);
-          if (count) wrap.append(count);
+          wrap.append(createColorCountBadge(r.styleNo) ?? document.createElement("span"), text);
           td.title = r.color;
           td.append(wrap);
           break;
@@ -820,9 +849,8 @@ function renderNeedTable() {
           }
           break;
         }
-        case "shoot": td.appendChild(createStyleShootCell(findStyle(r.styleNo, r.color) ?? { styleNo: r.styleNo, color: r.color, status: r.n41 }, { sample: false })); break;
-        // The sample taken to the shoot (TOP / SHOW / PP), picked here.
-        case "sample": td.appendChild(createSampleStatusSelect({ styleNo: r.styleNo, color: r.color })); break;
+        case "shoot": td.appendChild(createStyleShootCell(findStyle(r.styleNo, r.color) ?? { styleNo: r.styleNo, color: r.color, status: r.n41 }, { sample: false, cgActions: true })); break;
+        case "sample": mountNeedSampleStatus(td, findStyle(r.styleNo, r.color)); break;
         case "n41": td.appendChild(createStyleStatusPill(r.n41)); break;
         case "added": setDisplayText(td, r.addedAt ? formatLongDate(r.addedAt.slice(0, 10)) : EMPTY_DISPLAY); break;
         case "notes": {
@@ -862,14 +890,14 @@ function needSampleKey(r) {
   return findStyle(r.styleNo, r.color)?.sampleStatus || BLANK_FILTER_LABEL;
 }
 
-/** Sample header filter: the statuses on the list, TOP / SHOW / PP order, then none. */
+/** Sample header filter: the statuses on the list, PP / Show / TOP order, then none. */
 function needSampleFilterOptions(rows) {
   const counts = new Map();
   rows.forEach(r => {
     const key = needSampleKey(r);
     counts.set(key, (counts.get(key) ?? 0) + 1);
   });
-  const rank = key => (key === BLANK_FILTER_LABEL ? SAMPLE_STATUS_KEYS.length : SAMPLE_STATUS_KEYS.indexOf(key));
+  const rank = key => (key === BLANK_FILTER_LABEL ? NEED_SAMPLE_STATUSES.length : NEED_SAMPLE_STATUSES.findIndex(s => s.key === key));
   return [...counts.keys()]
     .sort((a, b) => rank(a) - rank(b))
     .map(key => ({ key, label: key === BLANK_FILTER_LABEL ? "No sample" : getSampleStatusLabel(key), count: counts.get(key) }));
@@ -1018,7 +1046,7 @@ async function setNeedSelectionMethod(method) {
   if (!styles.length) return;
   if (method === "cg") {
     const inShoots = styles.filter(s => getPlannedShootsFor(s.styleNo, s.color).length).length;
-    if (inShoots && !confirm(`${inShoots} of them ${inShoots === 1 ? "is" : "are"} in a planned shoot. Take ${inShoots === 1 ? "it" : "them"} out and go with CG?`)) return;
+    if (inShoots && !confirm(`${inShoots} of them ${inShoots === 1 ? "is" : "are"} in a planned shoot. Take ${inShoots === 1 ? "it" : "them"} out and choose No Photoshoot?`)) return;
   }
   try {
     const result = await setShootMethod(styles, method);
@@ -1139,17 +1167,15 @@ function renderShootsTable() {
 // these columns. Before them, always: grip · ↑↓ ⤒⤓ · # · photo; after: remove.
 
 /**
- * The columns the Table view moves: label, their width when shown, and the
- * least room they need before they're dropped (Description: enough to read).
+ * The columns the Table view moves, with their displayed and minimum widths.
  */
 const SHOOT_VIEW_COLUMNS = [
-  { col: "style", label: "Style", width: "minmax(170px, 260px)", min: 170 },
+  { col: "style", label: "Style #", width: "minmax(155px, 185px)", min: 155 },
+  { col: "color", label: "Color", width: "minmax(170px, 250px)", min: 170 },
   // Its IHD (when it has one) under the pill.
   { col: "avail", label: "Available", width: "84px", min: 84 },
-  // The sample status dropdown (TOP / SHOW / PP).
-  { col: "sample", label: "Sample", width: "64px", min: 64 },
+  { col: "sample", label: "Sample Status", width: "210px", min: 210 },
   { col: "type", label: "Type", width: "108px", min: 108 },
-  { col: "desc", label: "Description", width: "minmax(100px, 240px)", min: 100 },
   { col: "notes", label: "Notes", width: "minmax(140px, 1fr)", min: 140 },
 ];
 const SHOOT_LEAD_COLS = "12px 44px 24px 40px";
@@ -1162,15 +1188,14 @@ let shootPaneColumns = SHOOT_VIEW_COLUMNS.map(c => c.col);
 
 /**
  * The columns that fit: the Table view's, minus — as the docked pane narrows
- * (a style pane beside it, a small window) — Available (and the IHD under
- * it) first (the style pane shows them), then Description, then Notes.
- * Floating (Home): just the style and its type.
+ * (a style pane beside it, a small window) — Notes first, then Available.
+ * Floating (Home) also leaves these two columns out.
  */
 function shootShownColumns() {
   const view = getTableView?.("shootStyles") ?? { order: SHOOT_VIEW_COLUMNS.map(c => c.col), hidden: [] };
   const drop = new Set(view.hidden);
   const section = document.querySelector("#shootPane .shoot-styles-section");
-  if (!isShootPaneDocked()) ["desc", "avail", "notes"].forEach(c => drop.add(c));
+  if (!isShootPaneDocked()) ["avail", "notes"].forEach(c => drop.add(c));
   else if (section?.clientWidth) {
     const css = getComputedStyle(section);
     const width = section.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
@@ -1178,9 +1203,9 @@ function shootShownColumns() {
     const minOf = new Map(SHOOT_VIEW_COLUMNS.map(c => [c.col, c.min]));
     const need = () => SHOOT_FIXED_WIDTH + view.order.filter(c => !drop.has(c))
       .reduce((sum, c) => sum + (minOf.get(c) ?? 0) + 12, 0);
-    for (const cols of [["avail"], ["desc"], ["notes"]]) {
+    for (const col of ["notes", "avail"]) {
       if (need() <= width) break;
-      cols.forEach(c => drop.add(c));
+      drop.add(col);
     }
   }
   const shown = view.order.filter(c => !drop.has(c));
@@ -1194,9 +1219,9 @@ function layoutShootColumns() {
   const changed = shown.join() !== shootPaneColumns.join();
   shootPaneColumns = shown;
   const byCol = new Map(SHOOT_VIEW_COLUMNS.map(c => [c.col, c]));
-  // Whatever's left takes the spare width: Notes when it shows, else the Style #.
-  const flexes = shown.some(c => byCol.get(c).width.includes("fr"));
-  const widths = shown.map(c => (!flexes && c === "style" ? "minmax(0, 1fr)" : byCol.get(c).width));
+  // Let Color take the spare width when Notes is hidden.
+  const flexColumn = shown.includes("notes") ? null : shown.includes("color") ? "color" : "style";
+  const widths = shown.map(c => c === flexColumn ? `minmax(${byCol.get(c).min}px, 1fr)` : byCol.get(c).width);
   document.querySelector("#shootPane .shoot-styles-section")
     ?.style.setProperty("--shoot-cols", [SHOOT_LEAD_COLS, ...widths, SHOOT_END_COL].join(" "));
   const head = document.getElementById("shootPaneStylesHead");
@@ -1277,18 +1302,13 @@ const STYLE_COUNT_KINDS = [
 ];
 
 /** The chips under a count: how many are Photoshoot and CG (not-yet-chosen ones aren't shown). */
-const NEED_METHOD_PARTS = [
-  { key: "photoshoot", label: "Photoshoot" },
-  { key: "cg", label: "CG" },
-];
-
 function needMethodKey(r) {
   return r.method === "photoshoot" || r.method === "cg" ? r.method : "";
 }
 
 /** A count split by Photoshoot / CG: [{ key, label, value }]. */
 function countByNeedMethod(rows, kind) {
-  return NEED_METHOD_PARTS.map(p => ({ ...p, value: kind.count(rows.filter(r => needMethodKey(r) === p.key)) }));
+  return SHOOT_METHODS.map(p => ({ ...p, value: kind.count(rows.filter(r => needMethodKey(r) === p.key)) }));
 }
 
 /** Rows by their Available month: [{ label, rows }], months in order, "No date" last. */
@@ -1333,8 +1353,7 @@ function createStyleCountTotals(items, { breakdown = false } = {}) {
       chip.title = `${p.label}: ${p.value.toLocaleString()} ${kind.label.toLowerCase()}`;
       const label = document.createElement("span");
       label.className = "count-chip-label";
-      if (p.key === "photoshoot") label.innerHTML = SHOOT_STATUS_CAMERA_ICON;
-      else label.textContent = p.label;
+      label.innerHTML = shootMethodIcon(p.key, { size: 11 });
       chip.append(label, Object.assign(document.createElement("b"), { textContent: p.value.toLocaleString() }));
       chips.appendChild(chip);
     });
@@ -1529,17 +1548,18 @@ function createShootStyleRow(shoot, s, index, block, blockCount, { inSet = false
     if (text) el.title = text;
     return el;
   };
-  // Style # large, its Color beside it a little lighter.
+  // The SET chip precedes the style number.
   const name = cell("shoot-style-name");
   const no = document.createElement("strong");
   mountSearchHighlightedText(no, s.styleNo);
   const col = createShootColorSelect(shoot, s) ?? document.createElement("span");
   if (col.tagName === "SPAN") mountSearchHighlightedText(col, s.color);
-  name.append(no, col);
-  const colorCount = createColorCountBadge(s.styleNo);
-  if (colorCount) name.append(colorCount);
-  name.title = `${s.styleNo} · ${s.color}`;
+  const color = cell("need-color-cell");
+  color.append(createColorCountBadge(s.styleNo) ?? document.createElement("span"), col);
   if (inSet) name.appendChild(createSetTag(s.styleNo, s.color));
+  name.append(no);
+  name.title = s.styleNo;
+  color.title = s.color;
   // A set's pieces: this row's part of the [ joining their Style #s, in the
   // cell's indent — wherever the Style # column sits (crm.css).
   if (inSet) name.prepend(Object.assign(document.createElement("span"), { className: "shoot-set-bracket" }));
@@ -1548,10 +1568,10 @@ function createShootStyleRow(shoot, s, index, block, blockCount, { inSet = false
   // The rest in the Table view's order, hidden and squeezed-out ones left out.
   const cells = {
     style: () => name,
-    // The sample status dropdown (js/styles.js).
+    color: () => color,
     sample: () => {
       const sample = cell("shoot-style-sample");
-      sample.appendChild(createSampleStatusSelect(style ?? s));
+      mountNeedSampleStatus(sample, style);
       return sample;
     },
     // The type, from its PO.
@@ -1559,11 +1579,6 @@ function createShootStyleRow(shoot, s, index, block, blockCount, { inSet = false
       const type = cell("shoot-style-type");
       type.appendChild(createShootTypePill(s.styleNo, s.color));
       return type;
-    },
-    desc: () => {
-      const desc = cell("shoot-style-desc", style ? style.description : "Not in the Styles database");
-      if (style) mountSearchHighlightedText(desc, style.description);
-      return desc;
     },
     // The Available pill, and under it the IHD when there is one (read-only).
     avail: () => {
@@ -1977,9 +1992,8 @@ function initPhotoshoots() {
       });
       return [
         { key: "undecided", label: "To decide" },
-        { key: "photoshoot", label: "Photoshoot" },
-        { key: "cg", label: "CG" },
-      ].map(option => ({ ...option, count: counts.get(option.key) || 0 }));
+        ...SHOOT_METHODS,
+      ].map(option => ({ ...option, icon: shootMethodIcon(option.key, { size: 13 }), count: counts.get(option.key) || 0 }));
     },
     onChange: renderNeedTable,
   });
@@ -2002,7 +2016,16 @@ function initPhotoshoots() {
     sortable: true,
   });
 
-  // Need to Shoot controls.
+  // Need to Shoot and Complete method controls.
+  document.querySelectorAll("#needFilters [data-filter], #needSelectionBar [data-method], #completeMethodFilters [data-method]").forEach(btn => {
+    const method = btn.dataset.method ?? btn.dataset.filter;
+    const label = getShootMethodLabel(method);
+    if (!label) return;
+    btn.classList.add("shoot-method-control");
+    btn.innerHTML = shootMethodIcon(method);
+    btn.setAttribute("aria-label", label);
+    btn.title ||= label;
+  });
   document.querySelectorAll("#needFilters .filter-btn").forEach(btn => {
     btn.addEventListener("click", () => {
       setColumnFilterSelection("needTable", "shoot", btn.dataset.filter === "all" ? null : [btn.dataset.filter]);
@@ -2106,11 +2129,6 @@ function initPhotoshoots() {
     }
   });
   document.getElementById("shootPaneClose")?.addEventListener("click", closeShootPane);
-  // A sample status picked in the list: its counts follow.
-  document.getElementById("shootPaneStyles")?.addEventListener("samplestatuschange", () => {
-    const shoot = paneShootId && getPhotoshootById(paneShootId);
-    if (shoot) renderShootCounts(shoot);
-  });
   document.addEventListener("keydown", e => {
     if (e.key !== "Escape" || !paneShootId) return;
     if (document.querySelector(".modal-backdrop.open")) return;

@@ -8256,6 +8256,7 @@ th.th-select { text-align: center; cursor: default; padding-left: 4px; padding-r
 
 .shoot-status[data-tone="needed"]    { background: #fdf0d5; color: #8a5a00; }
 .shoot-status[data-tone="scheduled"] { background: #e1ecfb; color: #1f56a5; }
+.shoot-status[data-tone="generated"] { display: inline-flex; align-items: center; gap: 4px; background: #e1ecfb; color: #1f56a5; }
 .shoot-status[data-tone="shot"]      { background: #e1f5ee; color: #0f6e56; }
 /* Scheduled: the shoot type's colours, as in the Photoshoots Type column. */
 .shoot-status[data-tone="scheduled"][data-shoot-type="studio"]    { background: #ece6fb; color: #5a3aa8; }
@@ -8586,12 +8587,12 @@ body:has(#stylePane:not([hidden])) #posTableWrap > .table-scroll-y { margin-righ
 
 /* Pane. */
 /* A shoot's styles: one grid for the column heads and every row, so the
-   columns line up — grip · ↑↓ ⤒⤓ · # · photo · then Style # / Color, Type,
-   Description, Available, IHD, Notes in the Table view's order · remove.
+   columns line up — grip, move controls, row number, photo, then the style
+   columns in the Table view's order, followed by Remove.
    js/photoshoots.js (layoutShootColumns) sets --shoot-cols for the columns
    that show and fit; this is only the starting value. */
 .shoot-pane {
-  --shoot-cols: 12px 44px 24px 40px minmax(170px, 260px) 146px minmax(0, 240px) 62px 150px minmax(140px, 1fr) 24px;
+  --shoot-cols: 12px 44px 24px 40px minmax(155px, 185px) minmax(170px, 250px) 84px 210px 108px minmax(140px, 1fr) 24px;
 }
 .shoot-style-list {
   display: flex;
@@ -8656,7 +8657,7 @@ body:has(#stylePane:not([hidden])) #posTableWrap > .table-scroll-y { margin-righ
 .shoot-style-head .shoot-head-style { padding-left: 18px; }
 /* Style, Sample and Type sort too: the Style # button keeps its place in from the photo, Sample stays centred. */
 .shoot-style-head .shoot-head-sort.shoot-head-style { padding-left: 5px; margin-left: 13px; justify-self: start; }
-.shoot-style-head .shoot-head-sort.shoot-head-sample { justify-self: center; }
+.shoot-style-head .shoot-head-sort:is(.shoot-head-sample, .shoot-head-avail) { justify-self: center; }
 .shoot-style-head .shoot-head-sort { justify-self: start; }
 .shoot-col-center { text-align: center; justify-self: center; }
 
@@ -8733,17 +8734,17 @@ body:has(#stylePane:not([hidden])) #posTableWrap > .table-scroll-y { margin-righ
 .shoot-sample-count.is-zero { color: #9aa0a8; border-style: dashed; }
 .shoot-sample-count.is-zero b { color: #9aa0a8; }
 
-/* The sample status dropdown's own column, centred in it. */
+/* The sample status pills are centered in their column. */
 .shoot-style-sample { display: flex; align-items: center; justify-content: center; }
 .shoot-head-sample { text-align: center; }
 /* The Color — not the SET pill, which looks as it does on Need to Shoot. */
-.shoot-style-name > span:not(.set-tag, .shoot-set-bracket, .color-count) { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 13px; font-weight: 400; color: #6b7280; }
+.shoot-style-row > .need-color-cell { font-size: 13px; color: #6b7280; }
 /* When the style comes in other colours, the Color is a dropdown to swap it —
    it reads like the plain text until hovered. */
 .shoot-style-color {
   align-self: center;
   min-width: 0;
-  max-width: 160px;
+  width: 100%;
   padding: 1px 18px 1px 4px;
   border: 1px solid transparent;
   border-radius: 6px;
@@ -8756,7 +8757,6 @@ body:has(#stylePane:not([hidden])) #posTableWrap > .table-scroll-y { margin-righ
 }
 .shoot-style-color:hover, .shoot-style-color:focus-visible { border-color: #d4d8dd; background-color: #fff; color: var(--text); outline: none; }
 
-.shoot-style-desc,
 .shoot-style-cat {
   min-width: 0;
   overflow: hidden;
@@ -8770,7 +8770,7 @@ body:has(#stylePane:not([hidden])) #posTableWrap > .table-scroll-y { margin-righ
 /* The type pill, then the TOP pill when there is one. */
 .shoot-style-type { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 /* The Available pill, and the IHD under it when there is one. */
-.shoot-style-avail { display: flex; flex-direction: column; align-items: center; justify-self: start; width: max-content; gap: 3px; font-size: 12px; color: var(--text-muted); }
+.shoot-style-avail { display: flex; flex-direction: column; align-items: center; justify-self: center; width: max-content; gap: 3px; font-size: 12px; color: var(--text-muted); }
 .shoot-style-ihd-date { font-size: 11px; font-weight: 500; color: #4b5563; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .shoot-style-notes { min-width: 0; }
 .shoot-style-notes .cell-notes-input { width: 100%; }
@@ -12193,13 +12193,28 @@ a.email-product-url:hover { color: var(--text); text-decoration: underline; }
    or — once it's there — the choice between Photoshoot and CG. */
 .styles-table .col-shoot { width: 300px; min-width: 280px; }
 .need-table .col-shoot { width: 300px; }
-.need-table .col-sample { width: 120px; min-width: 110px; }
+.need-table .col-sample { width: 230px; min-width: 230px; }
+.need-table :is(th, td)[data-col="sample"] { min-width: 230px; }
+.need-table .col-color { width: 218px; min-width: 218px; }
+.need-table .col-style-no { width: 185px; min-width: 185px; }
 .need-table .col-type { width: 128px; min-width: 126px; }
 /* Buttons on the left, the scheduled / shot date after them. */
 td > .style-shoot-cell {
   grid-template-columns: auto 1fr;
   justify-items: start;
   column-gap: 8px;
+}
+td > .style-shoot-cell.has-cg-action { grid-template-columns: auto auto auto; }
+.cg-production-action {
+  --c: #1f56a5;
+  --tint: #e1ecfb;
+  grid-column: 3;
+  grid-row: 1;
+  width: auto;
+  padding: 0 8px;
+  color: #374151;
+  font-size: 11px;
+  font-weight: 600;
 }
 .shoot-pick-add,
 .shoot-pick-method {
@@ -12211,13 +12226,11 @@ td > .style-shoot-cell {
   font-weight: 600;
   white-space: nowrap;
 }
-/* Photoshoot and CG look alike — neutral slate, the picked one filled.
-   Square buttons (a camera, the letters CG), the name in the tooltip. */
+/* The selected method has a filled button. */
 .shoot-pick-method { --c: #4b5563; --tint: #f1f3f5; color: #6b7280; width: 30px; padding: 0; justify-content: center; }
 .shoot-pick-method svg { display: block; flex: 0 0 auto; }
 .shoot-picker { box-sizing: border-box; width: 108px; flex-shrink: 0; }
 .shoot-picker .shoot-pick-add { width: 64px; padding: 0; flex-shrink: 0; }
-.shoot-pick-method .shoot-pick-text { font-size: 10.5px; font-weight: 700; letter-spacing: 0.02em; line-height: 1; }
 /* The picked one: a soft grey fill with dark text, not a solid dark button. */
 .shoot-pick-method[aria-pressed="true"],
 .shoot-pick-method[aria-pressed="true"]:hover:not(:disabled) { color: #1f2937; background: #e2e6eb; border-color: #b9c0c9; }
@@ -12246,9 +12259,30 @@ td > .style-shoot-cell {
   white-space: nowrap;
   cursor: help;
 }
-.need-color-cell { display: flex; align-items: center; min-width: 0; }
-.need-color-cell > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.shoot-style-name .color-count,
+.color-count.is-missing-photos { background: #fef3c7; border-color: #f5c56b; color: #92400e; }
+.need-style-number { display: inline-grid; grid-template-columns: 34px auto; align-items: center; gap: 5px; }
+.need-style-number .set-tag { justify-self: end; margin-left: 0; }
+#needTable th[data-col="styleNo"] { padding-left: 59px; }
+.need-color-cell { display: grid; grid-template-columns: 32px minmax(0, 1fr); align-items: center; gap: 5px; min-width: 0; }
+.need-color-cell .color-count { justify-self: end; margin-left: 0; }
+.need-color-cell > :last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shoot-method-control { display: inline-flex; align-items: center; justify-content: center; }
+.shoot-method-icon[data-shoot-method="photoshoot"] { color: #171b24; }
+.shoot-method-icon[data-shoot-method="cg"] { color: #7b8490; }
+#needTable .shoot-pick-method .shoot-method-icon,
+#needFilters .shoot-method-control .shoot-method-icon,
+#needSelectionBar .shoot-method-control .shoot-method-icon { color: inherit; }
+#needTable .shoot-pick-method[data-method="photoshoot"][aria-pressed="true"],
+#needFilters .shoot-method-control[data-filter="photoshoot"].active,
+#needSelectionBar .shoot-method-control[data-method="photoshoot"] { color: #fff; background: #374151; border-color: #374151; }
+#needTable .shoot-pick-method[data-method="cg"][aria-pressed="true"],
+#needFilters .shoot-method-control[data-filter="cg"].active,
+#needSelectionBar .shoot-method-control[data-method="cg"] { color: #566171; background: #e8ecf1; border-color: #cfd6df; }
+.count-chip[data-method="photoshoot"] b { font-weight: 800; color: #171b24; }
+.count-chip[data-method="cg"] b { font-weight: 500; color: #7b8490; }
+.column-filter-option-label:has([data-shoot-method="photoshoot"]) { font-weight: 700; color: #171b24; }
+.column-filter-option-label:has([data-shoot-method="cg"]) { color: #687280; }
+.column-filter-option-label > svg { vertical-align: text-bottom; margin-right: 5px; }
 #stylePaneTitle .color-count { margin-left: 0; }
 
 .set-tag {
@@ -12725,10 +12759,20 @@ body.is-po-detail-open .toolbar { display: none !important; }
   user-select: none;
 }
 .sample-check input { width: 13px; height: 13px; margin: 0; cursor: pointer; accent-color: #2f5b94; }
-.sample-check.is-on { border-color: #2f5b94; background: #eef3fa; color: #2f5b94; }
+.sample-check.is-on:not(.is-available, .is-unavailable) { border-color: #2f5b94; background: #eef3fa; color: #2f5b94; }
 .sample-check:has(input:disabled) { cursor: default; opacity: 0.5; }
 .sample-check:has(input:disabled) input { cursor: default; }
 .sample-check.is-on:has(input:disabled) { opacity: 0.8; }
+
+.need-sample-pills { flex-wrap: nowrap; }
+.need-sample-pills .sample-check { text-transform: none; }
+.need-sample-pills .is-unavailable { border: 1px dashed #bdc3ca; background: #fff; color: #737a84; cursor: inherit; }
+.need-sample-pills .is-available { border-color: #c5cbd2; background: #eef0f2; color: #272d36; }
+.need-sample-pills button { cursor: pointer; }
+.need-sample-pills button:disabled { cursor: wait; }
+.need-sample-box { display: inline-grid; place-items: center; width: 13px; height: 13px; border: 1px solid currentColor; border-radius: 3px; }
+.sample-check.is-on .need-sample-box { background: #374151; border-color: #374151; color: #fff; }
+.sample-check.is-on .need-sample-box::after { content: ''; width: 4px; height: 7px; border: solid currentColor; border-width: 0 2px 2px 0; transform: translateY(-1px) rotate(45deg); }
 
 /* The style pane's Samples, under the key on one line: Show · PP1 (PP2 PP3) · TOP. */
 .style-pane-samples { display: flex; align-items: center; flex-wrap: nowrap; gap: 6px; padding-top: 2px; }

@@ -159,11 +159,12 @@ const SAMPLE_STATUSES = [
   { key: "pp", label: "PP" },
 ];
 const SAMPLE_STATUS_KEYS = SAMPLE_STATUSES.map(s => s.key);
+const NEED_SAMPLE_STATUSES = [...SAMPLE_STATUSES].reverse();
 
 /** How a style on Need to Shoot gets its pictures — the one choice made there. */
 const SHOOT_METHODS = [
   { key: "photoshoot", label: "Photoshoot" },
-  { key: "cg", label: "CG" },
+  { key: "cg", label: "No Photoshoot" },
 ];
 const SHOOT_METHOD_KEYS = SHOOT_METHODS.map(m => m.key);
 

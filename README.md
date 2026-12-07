@@ -5,6 +5,10 @@ shows first, with e-commerce banners and social media to follow. Started
 from the frame of an accounting CRM: same header/tab shell, toolbar, table,
 and calendar.
 
+## Current project relationship
+
+This repository contains the original apparel campaign planner. The N41-informed ERP and the standalone MIOU MUSE webstore now live in the [mioumuse-erp workspace](https://github.com/ysy-888/mioumuse-erp). They share the ERP Supabase schema. This planner has its own setup below. See the [ERP workspace documentation](https://github.com/ysy-888/mioumuse-erp/blob/main/docs/README.md) for the successor architecture.
+
 ## Running it
 
 Static site, no build step. Serve the folder and open it:
@@ -1488,9 +1492,10 @@ A set's pieces are still pulled together after that.
     before D1200) and colour.
 - **A shoot's ⋯ menu → Print photocards**: 3.5" × 5" cards for the shoot's
   sets, four to a portrait letter page, with crop marks to cut along. Each
-  set piece gets two cards. The front is the piece's photo #4 (the file
-  numbered 4; with none, its fourth photo; with neither, a gray card saying
-  so). The back is the logo with the set's pieces in that colour under it
+  set piece with a model photo gets two cards, including other active colours
+  of the shoot's sets. The front uses the file numbered 4, then the fourth
+  photo, then the first available photo. The back is the logo with the set's
+  pieces in that colour under it
   ("TOP: T6469ST", "BOTTOM: P6468ST", "SKIRT: …"), named from each piece's
   category, and the colour. Pages go front, back, front, back: print
   double-sided, **flip on long edge**, at **actual size** (no fit to page),

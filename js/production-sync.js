@@ -168,7 +168,7 @@ function planProductionSampleSync(rows) {
     .map(t => ({
       ...t,
       was: { ppSamples: t.style.ppSamples ?? 0, topSample: Boolean(t.style.topSample), sampleStatus: t.style.sampleStatus },
-      status: bestSampleStatus({ ...t.style, ppSamples: t.ppSamples, topSample: t.topSample }),
+      status: withSampleStatus({ ...t.style, ppSamples: t.ppSamples, topSample: t.topSample }).sampleStatus,
     }))
     .sort((a, b) => a.style.styleNo.localeCompare(b.style.styleNo) || a.style.color.localeCompare(b.style.color));
   return { rows: rows.length, colours: byStyle.size, unmatched, changes };

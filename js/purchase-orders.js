@@ -862,7 +862,7 @@ async function addPoSuggested() {
   if (!confirm(`Add ${styles.length} colours to Need to Shoot?\n\n${summary}`)) return;
   try {
     await addToShootList(styles);
-    showIndicator(`${styles.length} colours added to Need to Shoot — pick Photoshoot or CG for each there`, "success");
+    showIndicator(`${styles.length} colours added to Need to Shoot — pick Photoshoot or No Photoshoot for each there`, "success");
   } catch (err) {
     showIndicator(err.message || "Couldn't save.", "error");
   }

@@ -14,8 +14,6 @@ let completePageSize = TABLE_PAGE_SIZE_DEFAULT; // read once the page loads (ini
 let completePagedFor = "";
 const completeSort = { col: null, dir: 1 };
 
-const COMPLETE_METHOD_LABELS = { photoshoot: "Photoshoot", cg: "CG" };
-
 function completionShootTitle(c) {
   const shoot = c.shootId ? getPhotoshootById(c.shootId) : null;
   return shoot ? `${getPhotoshootTitle(shoot)} · ${formatShootDate(shoot.date)}` : "";
@@ -26,7 +24,7 @@ const COMPLETE_SORT_COLUMNS = {
   color: c => c.color,
   description: c => findStyle(c.styleNo, c.color)?.description ?? "",
   reason: c => getShootReasonLabel(c.reason),
-  method: c => COMPLETE_METHOD_LABELS[c.method],
+  method: c => getShootMethodLabel(c.method),
   shoot: c => completionShootTitle(c),
   completed: c => c.completedAt,
 };
@@ -42,7 +40,7 @@ function renderCompleteView() {
     if (completeMethodFilter !== "all" && c.method !== completeMethodFilter) return false;
     if (!q) return true;
     const style = findStyle(c.styleNo, c.color);
-    return `${c.styleNo} ${c.color} ${style?.description ?? ""} ${completionShootTitle(c)} ${COMPLETE_METHOD_LABELS[c.method]}`.toLowerCase().includes(q);
+    return `${c.styleNo} ${c.color} ${style?.description ?? ""} ${completionShootTitle(c)} ${getShootMethodLabel(c.method)}`.toLowerCase().includes(q);
   });
   // Default order: newest first.
   filteredCompletions.sort((a, b) => b.completedAt.localeCompare(a.completedAt));
@@ -101,7 +99,10 @@ function createCompleteRow(c, cols) {
         const pill = document.createElement("span");
         pill.className = "complete-method";
         pill.dataset.method = c.method;
-        pill.textContent = COMPLETE_METHOD_LABELS[c.method];
+        pill.innerHTML = shootMethodIcon(c.method);
+        pill.title = getShootMethodLabel(c.method);
+        pill.setAttribute("aria-label", pill.title);
+        pill.setAttribute("role", "img");
         td.appendChild(pill);
         break;
       }
@@ -113,7 +114,7 @@ function createCompleteRow(c, cols) {
           undo.type = "button";
           undo.className = "btn complete-undo";
           undo.textContent = "Undo";
-          undo.title = "Take back this CG completion — the style goes back on Need to Shoot";
+          undo.title = "Take back this No Photoshoot completion — the style goes back on Need to Shoot";
           undo.addEventListener("click", () => undoCompletion(c));
           td.appendChild(undo);
         }
@@ -126,7 +127,7 @@ function createCompleteRow(c, cols) {
 }
 
 async function undoCompletion(c) {
-  if (!confirm(`Undo ${c.styleNo} ${c.color} marked complete (CG) on ${formatMdy(c.completedAt.slice(0, 10))}?\n\nIt goes back on Need to Shoot.`)) return;
+  if (!confirm(`Undo ${c.styleNo} ${c.color} marked complete (No Photoshoot) on ${formatMdy(c.completedAt.slice(0, 10))}?\n\nIt goes back on Need to Shoot.`)) return;
   try {
     await undoCgCompletion(c.id);
     showIndicator(`${c.styleNo} ${c.color} is back on Need to Shoot`, "success");

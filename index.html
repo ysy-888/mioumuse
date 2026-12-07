@@ -8,7 +8,7 @@
 <link rel="apple-touch-icon" href="favicon.png?v=2" />
 <!-- CodeMirror's own styles (before crm.css, which recolours it); its scripts load when Edit HTML is first opened (js/email.js). -->
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css" />
-<link rel="stylesheet" href="crm.css?v=20261202-category-import" />
+<link rel="stylesheet" href="crm.css?v=20261207-1744" />
 </head>
 <body>
 
@@ -417,7 +417,7 @@
       <div class="filter-btn-group" id="completeMethodFilters" role="group" aria-label="How the pictures were made">
         <button type="button" class="filter-btn" data-method="all">All</button>
         <button type="button" class="filter-btn" data-method="photoshoot">Photoshoot</button>
-        <button type="button" class="filter-btn" data-method="cg">CG</button>
+        <button type="button" class="filter-btn" data-method="cg">No Photoshoot</button>
       </div>
     </div>
   </div>
@@ -435,12 +435,12 @@
   <div class="toolbar-filter-cluster">
     <!-- Need to Shoot: filters, and actions on the ticked styles. -->
     <div class="toolbar-filter-section shoot-controls" id="needToolbarControls">
-      <!-- Photoshoot or CG: the one choice made on this page. -->
-      <div class="filter-btn-group" id="needFilters" role="group" aria-label="Photoshoot or CG">
+      <!-- Photoshoot or No Photoshoot: the one choice made on this page. -->
+      <div class="filter-btn-group" id="needFilters" role="group" aria-label="Photoshoot or No Photoshoot">
         <button type="button" class="filter-btn" data-filter="all">All</button>
-        <button type="button" class="filter-btn" data-filter="undecided" title="Not yet set to Photoshoot or CG">To decide</button>
+        <button type="button" class="filter-btn" data-filter="undecided" title="Not yet set to Photoshoot or No Photoshoot">To decide</button>
         <button type="button" class="filter-btn" data-filter="photoshoot">Photoshoot</button>
-        <button type="button" class="filter-btn" data-filter="cg">CG</button>
+        <button type="button" class="filter-btn" data-filter="cg">No Photoshoot</button>
       </div>
       <span class="toolbar-filter-divider" aria-hidden="true"></span>
       <div class="filter-btn-group" id="needReasonFilters" role="group" aria-label="Type, from the PO">
@@ -455,7 +455,7 @@
       <div class="selection-bar" id="needSelectionBar" hidden>
         <span class="selection-count" id="needSelectionCount"></span>
         <button type="button" class="btn btn-primary" data-method="photoshoot" title="Photoshoot: into the next studio shoot">Photoshoot</button>
-        <button type="button" class="btn btn-primary" data-method="cg" title="CG: retouched instead of shot — kept out of photoshoots">CG</button>
+        <button type="button" class="btn btn-primary" data-method="cg" title="No Photoshoot: kept out of photoshoots">No Photoshoot</button>
         <select class="form-input selection-select" id="needAddToShootSelect" aria-label="Add to a particular shoot"></select>
         <button type="button" class="btn" id="needCreateShootBtn">Create photoshoot</button>
         <button type="button" class="btn" id="needRemoveBtn">Remove from list</button>
@@ -903,8 +903,8 @@
           <th data-col="type" title="New Style / New Color / Recut — from the style's PO">Type</th>
           <th data-col="available" title="N41 available date">Available</th>
           <!-- The same columns, in the same order, as the PDF report; the rest after. -->
-          <th data-col="shoot" title="Photoshoot (into the next studio shoot) or CG">Shoot</th>
-          <th data-col="sample" title="The sample taken to the shoot: TOP / SHOW / PP">Sample Status</th>
+          <th data-col="shoot" title="Photoshoot (into the next studio shoot) or No Photoshoot">Shoot</th>
+          <th data-col="sample" title="Solid pills show available samples. Click any pill to select it for the shoot.">Sample Status</th>
           <th data-col="notes">Notes</th>
           <th data-col="category">Category</th>
           <th data-col="season">Season</th>
@@ -2497,63 +2497,63 @@
   </div>
 </div>
 
-<script src="js/config.js?v=20261201-1758"></script>
+<script src="js/config.js?v=20261207-1744"></script>
 <!-- Needs SUPABASE_URL/KEY from config.js and the CDN client above. -->
-<script src="js/auth.js?v=20261201-1758"></script>
-<script src="js/util.js?v=20261201-1758"></script>
-<script src="js/notifications.js?v=20261201-1758"></script>
-<script src="js/dates.js?v=20261201-1758"></script>
-<script src="js/store.js?v=20261201-1758"></script>
-<script src="js/tasks.js?v=20261201-1758"></script>
-<script src="js/app-shell.js?v=20261201-1758"></script>
-<script src="js/table-pager.js?v=20261201-1758"></script>
-<script src="js/record-list.js?v=20261201-1758"></script>
-<script src="js/item-pane.js?v=20261201-1758"></script>
-<script src="js/campaign-form.js?v=20261201-1758"></script>
-<script src="js/trade-show-form.js?v=20261201-1758"></script>
-<script src="js/banners.js?v=20261201-1758"></script>
-<script src="js/banner-form.js?v=20261201-1758"></script>
-<script src="js/mailchimp.js?v=20261201-1758"></script>
-<script src="js/google.js?v=20261201-1758"></script>
-<script src="js/style-import.js?v=20261201-1758"></script>
-<script src="js/column-filter.js?v=20261201-1758"></script>
-<script src="js/styles.js?v=20261201-1758"></script>
-<script src="js/style-images.js?v=20261201-1758"></script>
-<script src="js/sample-photos.js?v=20261201-1758"></script>
-<script src="js/photoshoots.js?v=20261201-1758"></script>
-<script src="js/complete.js?v=20261201-1758"></script>
-<script src="js/photoshoot-form.js?v=20261201-1758"></script>
-<script src="js/purchase-orders.js?v=20261201-1758"></script>
-<script src="js/production-sync.js?v=20261201-1758"></script>
-<script src="js/ats-import.js?v=20261201-1758"></script>
-<script src="js/n41-import.js?v=20261201-1758"></script>
-<script src="js/style-pane.js?v=20261201-1758"></script>
-<script src="js/magento.js?v=20261202-category-remove"></script>
-<script src="js/magento-category-import.js?v=20261202-category-import"></script>
-<script src="js/magento-availability.js?v=20261201-1758"></script>
-<script src="js/magento-photos.js?v=20261201-1758"></script>
-<script src="js/magento-group-order.js?v=20261201-1758"></script>
-<script src="js/magento-sales.js?v=20261201-1758"></script>
-<script src="js/magento-n41.js?v=20261201-1758"></script>
-<script src="js/magento-events.js?v=20261201-1758"></script>
-<script src="js/trade-show-import.js?v=20261201-1758"></script>
-<script src="js/magento-groups.js?v=20261201-1758"></script>
-<script src="js/table-view.js?v=20261201-1758"></script>
-<script src="js/exports.js?v=20261201-1758"></script>
-<script src="js/copy-menu.js?v=20261201-1758"></script>
-<script src="js/row-quick-select.js?v=20261201-1758"></script>
-<script src="js/pane-dismiss.js?v=20261201-1758"></script>
-<script src="js/shortcuts.js?v=20261201-1758"></script>
-<script src="js/header-search.js?v=20261201-1758"></script>
-<script src="js/calendar.js?v=20261201-1758"></script>
-<script src="js/holidays.js?v=20261201-1758"></script>
-<script src="js/email.js?v=20261201-1758"></script>
-<script src="js/po-detail.js?v=20261201-1758"></script>
-<script src="js/chat.js?v=20261201-1758"></script>
-<script src="js/activity.js?v=20261201-1758"></script>
-<script src="js/n41-orders.js?v=20261201-1758"></script>
-<script src="js/home.js?v=20261201-1758"></script>
-<script src="js/sales.js?v=20261201-1758"></script>
-<script src="js/main.js?v=20261201-1758"></script>
+<script src="js/auth.js?v=20261207-1744"></script>
+<script src="js/util.js?v=20261207-1744"></script>
+<script src="js/notifications.js?v=20261207-1744"></script>
+<script src="js/dates.js?v=20261207-1744"></script>
+<script src="js/store.js?v=20261207-1744"></script>
+<script src="js/tasks.js?v=20261207-1744"></script>
+<script src="js/app-shell.js?v=20261207-1744"></script>
+<script src="js/table-pager.js?v=20261207-1744"></script>
+<script src="js/record-list.js?v=20261207-1744"></script>
+<script src="js/item-pane.js?v=20261207-1744"></script>
+<script src="js/campaign-form.js?v=20261207-1744"></script>
+<script src="js/trade-show-form.js?v=20261207-1744"></script>
+<script src="js/banners.js?v=20261207-1744"></script>
+<script src="js/banner-form.js?v=20261207-1744"></script>
+<script src="js/mailchimp.js?v=20261207-1744"></script>
+<script src="js/google.js?v=20261207-1744"></script>
+<script src="js/style-import.js?v=20261207-1744"></script>
+<script src="js/column-filter.js?v=20261207-1744"></script>
+<script src="js/styles.js?v=20261207-1744"></script>
+<script src="js/style-images.js?v=20261207-1744"></script>
+<script src="js/sample-photos.js?v=20261207-1744"></script>
+<script src="js/photoshoots.js?v=20261207-1744"></script>
+<script src="js/complete.js?v=20261207-1744"></script>
+<script src="js/photoshoot-form.js?v=20261207-1744"></script>
+<script src="js/purchase-orders.js?v=20261207-1744"></script>
+<script src="js/production-sync.js?v=20261207-1744"></script>
+<script src="js/ats-import.js?v=20261207-1744"></script>
+<script src="js/n41-import.js?v=20261207-1744"></script>
+<script src="js/style-pane.js?v=20261207-1744"></script>
+<script src="js/magento.js?v=20261207-1744"></script>
+<script src="js/magento-category-import.js?v=20261207-1744"></script>
+<script src="js/magento-availability.js?v=20261207-1744"></script>
+<script src="js/magento-photos.js?v=20261207-1744"></script>
+<script src="js/magento-group-order.js?v=20261207-1744"></script>
+<script src="js/magento-sales.js?v=20261207-1744"></script>
+<script src="js/magento-n41.js?v=20261207-1744"></script>
+<script src="js/magento-events.js?v=20261207-1744"></script>
+<script src="js/trade-show-import.js?v=20261207-1744"></script>
+<script src="js/magento-groups.js?v=20261207-1744"></script>
+<script src="js/table-view.js?v=20261207-1744"></script>
+<script src="js/exports.js?v=20261207-1744"></script>
+<script src="js/copy-menu.js?v=20261207-1744"></script>
+<script src="js/row-quick-select.js?v=20261207-1744"></script>
+<script src="js/pane-dismiss.js?v=20261207-1744"></script>
+<script src="js/shortcuts.js?v=20261207-1744"></script>
+<script src="js/header-search.js?v=20261207-1744"></script>
+<script src="js/calendar.js?v=20261207-1744"></script>
+<script src="js/holidays.js?v=20261207-1744"></script>
+<script src="js/email.js?v=20261207-1744"></script>
+<script src="js/po-detail.js?v=20261207-1744"></script>
+<script src="js/chat.js?v=20261207-1744"></script>
+<script src="js/activity.js?v=20261207-1744"></script>
+<script src="js/n41-orders.js?v=20261207-1744"></script>
+<script src="js/home.js?v=20261207-1744"></script>
+<script src="js/sales.js?v=20261207-1744"></script>
+<script src="js/main.js?v=20261207-1744"></script>
 </body>
 </html>

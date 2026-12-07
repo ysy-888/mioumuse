@@ -189,9 +189,11 @@ function createColorCountBadge(styleNo) {
   if (count < 2) return null;
   const cancelled = all.length - count;
   const badge = document.createElement("span");
-  badge.className = "color-count";
+  const missingPhotos = typeof hasMissingColorPhotos === "function" && hasMissingColorPhotos(styleNo);
+  badge.className = missingPhotos ? "color-count is-missing-photos" : "color-count";
   badge.textContent = String(count);
   badge.title = `${count} colour${count === 1 ? "" : "s"}${cancelled ? ` (${cancelled} Cancelled on N41 not counted)` : ""}`;
+  if (missingPhotos) badge.title += " · Some colors are missing model photos";
   badge.setAttribute("aria-label", badge.title);
   return badge;
 }
@@ -374,7 +376,7 @@ function createStyleStatusPill(status) {
  * listed, or already done); Photoshoot / CG when it is — and beside them the
  * date it's scheduled for or was shot.
  */
-function createStyleShootCell(style, { suggested = false, editSample = false, sample = true } = {}) {
+function createStyleShootCell(style, { suggested = false, editSample = false, sample = true, cgActions = false } = {}) {
   const wrap = document.createElement("span");
   wrap.className = "style-shoot-cell";
   // Need to Shoot has its own Sample column, so leaves it out here.
@@ -389,13 +391,22 @@ function createStyleShootCell(style, { suggested = false, editSample = false, sa
       addSample(wrap, style);
       return;
     }
-    // The lit button says which; only a date (scheduled / shot) needs more.
-    const tone = describeShootStatus(style.styleNo, style.color)?.tone;
-    wrap.replaceChildren(createShootPicker(style.styleNo, style.color, () => {
+    const status = describeShootStatus(style.styleNo, style.color);
+    const onDone = () => {
       fill();
       refreshPhotoshootViews();
-    }, { suggested }));
-    if (tone === "scheduled" || tone === "shot") wrap.appendChild(createShootStatusBadge(style.styleNo, style.color, { compact: true }));
+    };
+    wrap.replaceChildren(createShootPicker(style.styleNo, style.color, onDone, { suggested }));
+    if (["scheduled", "shot", "generated"].includes(status?.tone)) {
+      wrap.appendChild(createShootStatusBadge(style.styleNo, style.color, { compact: true }));
+    }
+    const showCgAction = cgActions && status?.method === "cg" && status.tone !== "shot";
+    wrap.classList.toggle("has-cg-action", showCgAction);
+    if (showCgAction) {
+      const action = createCgProductionButton(style.styleNo, style.color, status.tone === "generated", onDone);
+      action.classList.add("cg-production-action");
+      wrap.appendChild(action);
+    }
     addSample(wrap, style);
   };
   fill();
@@ -428,8 +439,8 @@ function countSampleStatuses(styles) {
 //
 // A colour's samples: Show (the Style Master's user2, a count from N41),
 // PP1–PP3 (ticked in order — ppSamples is the count) and TOP. Its sample
-// status, the one taken to the photoshoot, can only be one it has; it's
-// flagged when a better one is in. Best first: TOP, SHOW, PP (SAMPLE_STATUSES).
+// status is the sample chosen for the shoot. Automatic priority is
+// TOP, SHOW, PP (SAMPLE_STATUSES).
 
 /** How many show samples (the Style Master's user2): 0 when blank. */
 function showSampleCount(style) {
@@ -446,25 +457,38 @@ function hasSample(style, key) {
   return false;
 }
 
-/** The best sample it has that beats `status` (TOP over SHOW over PP), "" if none. */
-function betterSampleThan(style, status = style?.sampleStatus) {
-  const i = SAMPLE_STATUS_KEYS.indexOf(status);
-  if (i <= 0) return "";
-  return SAMPLE_STATUS_KEYS.slice(0, i).find(k => hasSample(style, k)) ?? "";
+/** Need to Shoot availability pills, with the effective choice checked. */
+function needSampleStatusPillsHtml(style, { editable = false } = {}) {
+  return `<span class="sample-checks need-sample-pills" role="group" aria-label="Sample availability and selection">${NEED_SAMPLE_STATUSES.map(({ key, label }) => {
+    const available = hasSample(style, key);
+    const checked = key === style?.sampleStatus;
+    const title = `${label}: ${available ? "Available" : "Unavailable"}${checked ? " · Selected" : ""}`;
+    const classes = `sample-check ${available ? "is-available" : "is-unavailable"}${checked ? " is-on" : ""}`;
+    const box = `<span class="need-sample-box" aria-hidden="true"></span>${label}`;
+    return editable && Boolean(style)
+      ? `<button type="button" class="${classes}" data-sample-choice="${key}" aria-pressed="${checked}" title="${title}">${box}</button>`
+      : `<span class="${classes}" role="checkbox" aria-label="${title}" aria-checked="${checked}" aria-disabled="true" title="${title}">${box}</span>`;
+  }).join("")}</span>`;
 }
 
-/**
- * Why the status is flagged, "" when it isn't: the sample isn't in (any
- * more), or a better one is.
- */
-function sampleStatusFlag(style, status = style?.sampleStatus) {
-  if (!style || !status) return "";
-  const label = getSampleStatusLabel(status);
-  if (!hasSample(style, status)) {
-    return status === "show" ? "⚑ No SHOW sample — Show is blank in N41" : `⚑ No ${label} sample is ticked for this colour`;
+function mountNeedSampleStatus(cell, style) {
+  cell.innerHTML = needSampleStatusPillsHtml(style, { editable: true });
+  const buttons = [...cell.querySelectorAll('[data-sample-choice]')];
+  for (const button of buttons) {
+    for (const type of ["mousedown", "pointerdown", "dblclick"]) button.addEventListener(type, e => e.stopPropagation());
+    button.addEventListener("click", async e => {
+      e.stopPropagation();
+      buttons.forEach(b => { b.disabled = true; });
+      try {
+        await setStyleSampleStatus(style.styleNo, style.color, button.dataset.sampleChoice);
+        refreshSampleViews();
+      } catch (err) {
+        showIndicator(err.message || "Couldn't save the sample status.", "error");
+      } finally {
+        buttons.forEach(b => { b.disabled = false; });
+      }
+    });
   }
-  const better = betterSampleThan(style, status);
-  return better ? `⚑ A ${getSampleStatusLabel(better)} sample is in — better than ${label}` : "";
 }
 
 /** The colour's sample status (TOP / SHOW / PP) as a read-only pill, nothing if none. */
@@ -476,70 +500,48 @@ function addSampleStatusPill(wrap, style) {
   pill.className = "style-top-pill";
   pill.dataset.sample = saved.sampleStatus;
   pill.textContent = getSampleStatusLabel(saved.sampleStatus);
-  const flag = sampleStatusFlag(saved);
-  pill.classList.toggle("is-show-pp", Boolean(flag));
-  pill.title = `Sample status: ${pill.textContent}${saved.sampleStatus === "top" && saved.topDate ? ` · ${sampleStatusTitle(saved)}` : ""}`
-    + (flag ? `\n${flag}` : "");
+  pill.title = `Sample status: ${pill.textContent}${saved.sampleStatus === "top" && saved.topDate ? ` · ${sampleStatusTitle(saved)}` : ""}`;
   wrap.appendChild(pill);
 }
 
 /**
  * The sample status — the sample taken to the shoot — as a dropdown
- * (— / TOP / SHOW / PP) that saves as soon as it's picked: Need to Shoot,
- * the shoot pane, the style pane, a PO's colours. Only the samples the
- * colour has can be picked; flagged red when a better one is in.
+ * (— / TOP / SHOW / PP) that saves as soon as it's picked in the shoot pane,
+ * the style pane and a PO's colours. Auto follows availability.
  */
 function createSampleStatusSelect(style) {
   const saved = findStyle(style.styleNo, style.color);
   const select = document.createElement("select");
   select.className = "sample-status-select";
   select.setAttribute("aria-label", `Sample status for ${style.styleNo} ${style.color}`);
-  // Always the best sample it has (TOP > SHOW > PP), so that's the only choice;
-  // blank only when it has none.
-  const best = saved ? bestSampleStatus(saved) : "";
-  const options = SAMPLE_STATUSES.map(s => {
-    const has = hasSample(saved, s.key);
-    const o = new Option(s.label, s.key);
-    o.disabled = s.key !== best;
-    o.title = !has ? `No ${s.label} sample ticked` : s.key !== best ? `A better sample is in — ${getSampleStatusLabel(best)}` : "";
-    return o;
+  const best = bestSampleStatus(saved);
+  const automatic = new Option(best ? `Auto · ${getSampleStatusLabel(best)}` : "Auto", "");
+  const options = NEED_SAMPLE_STATUSES.map(({ key, label }) => {
+    return new Option(hasSample(saved, key) ? label : `${label} · Unavailable`, key);
   });
-  const blank = new Option("—", "");
-  blank.disabled = Boolean(best);
-  select.append(blank, ...options);
-  const show = value => {
-    select.value = value;
-    select.dataset.sample = value;
-    const top = value === "top" ? sampleStatusTitle(saved) : "";
-    const flag = sampleStatusFlag(saved, value);
-    select.classList.toggle("is-show-pp", Boolean(flag));
-    const none = options.every(o => o.disabled);
-    select.title = value
-      ? `Sample status: ${getSampleStatusLabel(value)}${top ? ` · ${top}` : ""}${flag ? `\n${flag}` : ""}`
-      : none ? "No samples ticked yet — tick them in the style's Samples" : "Sample status";
+  select.append(automatic, ...options);
+  const show = () => {
+    const status = saved?.sampleStatus ?? "";
+    select.value = saved?.samplePreference ?? "";
+    select.dataset.sample = status;
+    select.title = status ? `Sample status: ${getSampleStatusLabel(status)}` : "No samples available";
   };
-  show(saved?.sampleStatus ?? "");
+  show();
   if (!saved) {
     select.disabled = true;
-    select.title = "Not in the Styles database";
     return select;
   }
   // Keep a click on it from opening the row it sits in.
   for (const type of ["click", "mousedown", "pointerdown", "dblclick"]) select.addEventListener(type, e => e.stopPropagation());
   select.addEventListener("change", async () => {
-    const before = saved.sampleStatus;
     const value = select.value;
-    show(value);
     select.disabled = true;
     try {
       await setStyleSampleStatus(saved.styleNo, saved.color, value);
-      // Lets a count of them (a shoot's) update.
-      select.dispatchEvent(new CustomEvent("samplestatuschange", { bubbles: true }));
-      // The style pane, if it's open on this colour beside the list.
-      if (select.closest("#stylePane")) refreshSampleViews(); // the lists behind it
-      else if (paneStyle?.styleNo === saved.styleNo && paneStyle?.color === saved.color) refreshStylePaneSummary();
+      show();
+      refreshSampleViews();
     } catch (err) {
-      show(before);
+      show();
       showIndicator(err.message || "Couldn't save the sample status.", "error");
     } finally {
       select.disabled = false;

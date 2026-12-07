@@ -1267,9 +1267,9 @@ function bestSampleStatus(style) {
   return SAMPLE_STATUS_KEYS.find(k => hasSample(style, k)) ?? "";
 }
 
-/** The sample status is always the best sample it has (blank only when it has none). */
+/** Use the saved choice, or default to the best available sample in Auto. */
 function withSampleStatus(style) {
-  style.sampleStatus = bestSampleStatus(style);
+  style.sampleStatus = style.samplePreference || bestSampleStatus(style);
   return style;
 }
 
@@ -1298,10 +1298,8 @@ function styleRowToStyle(row) {
     // ("YYYY-MM-DD", "" = no TOP yet) and on which PO.
     topDate: normalizeYmd(row.top_date),
     topPo: String(row.top_po ?? ""),
-    // Its sample status — "top" | "show" | "pp", "" for none (FIRST is no longer used)
-    // (SAMPLE_STATUSES): picked on Need to Shoot / in a shoot, TOP also set
-    // by the production sheet import.
-    sampleStatus: SAMPLE_STATUS_KEYS.includes(row.sample_status) ? row.sample_status : "",
+    // A saved choice. Blank (or a legacy FIRST) uses automatic priority.
+    samplePreference: SAMPLE_STATUS_KEYS.includes(row.sample_status) ? row.sample_status : "",
     // Which samples are in (style pane / PO detail): PP1–PP3 as a count, and TOP.
     ppSamples: Math.max(0, Math.min(3, Number(row.pp_samples) || 0)),
     topSample: Boolean(row.top_sample),
@@ -1616,7 +1614,8 @@ async function setStyleNotes(styleNo, color, notes) {
 async function setStyleSampleStatus(styleNo, color, status) {
   const style = findStyle(styleNo, color);
   if (!style) throw new Error(`${styleNo} ${color} isn't in the Styles database.`);
-  const value = SAMPLE_STATUS_KEYS.includes(status) ? status : "";
+  if (status !== "" && !SAMPLE_STATUS_KEYS.includes(status)) throw new Error("Invalid sample status.");
+  const value = status;
   const res = await requireClient().from("styles")
     .update({ sample_status: value })
     .eq("style_no", style.styleNo).eq("color", style.color);
@@ -1624,13 +1623,13 @@ async function setStyleSampleStatus(styleNo, color, status) {
     throw new Error("Sample status needs the sample_status column. Run the styles SQL in supabase-schema.sql first.");
   }
   throwIfError(res);
-  style.sampleStatus = value;
-  return style;
+  style.samplePreference = value;
+  return withSampleStatus(style);
 }
 
 /**
  * Set which samples a colour has: { ppSamples (0–3), topSample }. The status
- * follows: always the best sample it has, blank only when none are left.
+ * follows availability in Auto and preserves a manual choice.
  */
 async function setStyleSamples(styleNo, color, { ppSamples, topSample }) {
   const style = findStyle(styleNo, color);
@@ -1640,21 +1639,18 @@ async function setStyleSamples(styleNo, color, { ppSamples, topSample }) {
     ppSamples: Math.max(0, Math.min(3, Number(ppSamples ?? style.ppSamples) || 0)),
     topSample: Boolean(topSample ?? style.topSample),
   };
-  const status = bestSampleStatus(next);
-  const update = { pp_samples: next.ppSamples, top_sample: next.topSample, sample_status: status };
+  const update = { pp_samples: next.ppSamples, top_sample: next.topSample };
   throwIfError(await requireClient().from("styles").update(update)
     .eq("style_no", style.styleNo).eq("color", style.color));
   style.ppSamples = next.ppSamples;
   style.topSample = next.topSample;
-  style.sampleStatus = status;
-  return style;
+  return withSampleStatus(style);
 }
 
 /**
  * Save the production sheet's samples (js/production-sync.js), the sheet
  * deciding: [{ styleNo, color, ppSamples, topSample, topDate, topPo }], each
- * an existing style. PP count, TOP, its date / PO (cleared with TOP) and the
- * sample status that follows from them — nothing else changes.
+ * an existing style. Updates the PP count, TOP flag, TOP date and TOP PO.
  */
 async function saveStyleSampleFlags(list) {
   const BATCH = 500;
@@ -1662,13 +1658,13 @@ async function saveStyleSampleFlags(list) {
   for (let i = 0; i < list.length; i += BATCH) {
     const rows = list.slice(i, i + BATCH).map(t => {
       const style = findStyle(t.styleNo, t.color);
-      const next = withSampleStatus({
+      const next = {
         ...style,
         ppSamples: Math.max(0, Math.min(3, Number(t.ppSamples) || 0)),
         topSample: Boolean(t.topSample),
         topDate: t.topSample ? (t.topDate || style?.topDate || "") : "",
         topPo: t.topSample ? (t.topPo || style?.topPo || "") : "",
-      });
+      };
       return { style, next };
     });
     throwIfError(await client.from("styles").upsert(
@@ -1676,13 +1672,13 @@ async function saveStyleSampleFlags(list) {
         style_no: next.styleNo, color: next.color,
         pp_samples: next.ppSamples, top_sample: next.topSample,
         top_date: next.topDate, top_po: next.topPo, // text, "" for none
-        sample_status: next.sampleStatus,
       })),
       { onConflict: "user_id,style_no,color" },
     ));
     rows.forEach(({ style, next }) => {
       if (!style) return;
-      Object.assign(style, { ppSamples: next.ppSamples, topSample: next.topSample, topDate: next.topDate, topPo: next.topPo, sampleStatus: next.sampleStatus });
+      Object.assign(style, { ppSamples: next.ppSamples, topSample: next.topSample, topDate: next.topDate, topPo: next.topPo });
+      withSampleStatus(style);
     });
   }
 }
@@ -1745,7 +1741,7 @@ async function saveStyles(styles, onProgress) {
   // Merged over what's cached, so fields the import doesn't carry (IHD) stay.
   styles.forEach(s => {
     const key = styleKey(s.styleNo, s.color);
-    byKey.set(key, { ihd: "", notes: "", ...byKey.get(key), ...s, updatedAt: now });
+    byKey.set(key, withSampleStatus({ ihd: "", notes: "", ...byKey.get(key), ...s, updatedAt: now }));
   });
   allStyles = [...byKey.values()].sort((a, b) => a.styleNo.localeCompare(b.styleNo) || a.color.localeCompare(b.color));
   indexStyles();
@@ -1849,6 +1845,7 @@ function setShootList(rows) {
       addedAt: String(row.added_at ?? ""),
       reason: SHOOT_REASON_KEYS.includes(row.reason) ? row.reason : "",
       method: SHOOT_METHOD_KEYS.includes(row.method) ? row.method : "",
+      generatedAt: String(row.generated_at ?? ""),
       shotShootId: row.shot_shoot_id ? String(row.shot_shoot_id) : "",
       shotAt: String(row.shot_at ?? ""),
     };
@@ -1938,6 +1935,7 @@ function shootListRow(entry) {
     added_at: entry.addedAt,
     reason: entry.reason || null,
     method: entry.method || null,
+    generated_at: entry.method === "cg" ? entry.generatedAt || null : null,
     shot_shoot_id: entry.shotShootId || null,
     shot_at: entry.shotAt || null,
   };
@@ -1951,16 +1949,61 @@ async function saveShootListEntries(entries) {
   const anyReason = entries.some(e => e.reason);
   for (let i = 0; i < entries.length; i += BATCH) {
     let rows = entries.slice(i, i + BATCH).map(shootListRow);
-    let res = await client.from("shoot_list").upsert(rows, { onConflict: "user_id,style_no,color" });
-    // Before the reason column is added, entries without one still save.
-    if (res.error && /reason/i.test(res.error.message ?? "")) {
-      if (anyReason) throw new Error(`The type needs one line run in Supabase → SQL Editor first: ${SHOOT_REASON_SQL}`);
-      rows = rows.map(({ reason, ...rest }) => rest);
+    let res;
+    // Keep existing shoot actions available until the CG workflow migration is applied.
+    while (true) {
       res = await client.from("shoot_list").upsert(rows, { onConflict: "user_id,style_no,color" });
+      if (res.error && /generated_at/i.test(res.error.message ?? "") && "generated_at" in rows[0]) {
+        rows = rows.map(({ generated_at, ...rest }) => rest);
+      } else if (res.error && /reason/i.test(res.error.message ?? "") && "reason" in rows[0]) {
+        if (anyReason) throw new Error(`The type needs one line run in Supabase → SQL Editor first: ${SHOOT_REASON_SQL}`);
+        rows = rows.map(({ reason, ...rest }) => rest);
+      } else {
+        break;
+      }
     }
     throwIfError(res);
   }
   entries.forEach(e => shootList.set(styleKey(e.styleNo, e.color), e));
+}
+
+async function advanceCgProduction(styleNo, color, confirmGenerated) {
+  const entry = getShootListEntry(styleNo, color);
+  if (!entry || entry.method !== "cg" || entry.shotShootId ||
+      Boolean(entry.generatedAt) !== confirmGenerated || isNoShootStyle(styleNo, color)) {
+    throw new Error("This item's CG status has changed. Refresh Need to Shoot and try again.");
+  }
+  const now = new Date().toISOString();
+  const client = requireClient();
+  if (confirmGenerated) {
+    const completion = {
+      id: newRecordId("sc"),
+      styleNo,
+      color,
+      method: "cg",
+      shootId: "",
+      reason: getShootType(styleNo, color),
+      completedAt: now,
+    };
+    const result = await client.rpc("confirm_generated_cg", {
+      target_style: entry.styleNo,
+      target_color: entry.color,
+      expected_generated_at: entry.generatedAt,
+      completion_id: completion.id,
+      completion_reason: completion.reason || null,
+      completion_time: now,
+    });
+    throwIfError(result);
+    styleCompletions.push(completion);
+    shootList.set(styleKey(styleNo, color), { ...entry, shotShootId: CG_SHOOT_ID, shotAt: now });
+    return;
+  }
+
+  const result = await client.from("shoot_list").update({ generated_at: now })
+    .eq("style_no", entry.styleNo).eq("color", entry.color).eq("method", "cg")
+    .is("shot_shoot_id", null).is("generated_at", null).select("generated_at").single();
+  throwIfError(result);
+  shootList.set(styleKey(styleNo, color), { ...entry, generatedAt: result.data.generated_at });
 }
 
 /**
@@ -2006,7 +2049,7 @@ async function setShootMethod(styles, method) {
   await addToShootList(picked);
   const entries = picked.map(s => shootList.get(styleKey(s.styleNo, s.color)))
     .filter(e => e && !e.shotShootId && e.method !== value);
-  await saveShootListEntries(entries.map(e => ({ ...e, method: value })));
+  await saveShootListEntries(entries.map(e => ({ ...e, method: value, generatedAt: "" })));
   let shoot = null;
   let added = 0;
   if (value === "photoshoot") {
@@ -2147,6 +2190,7 @@ async function markStylesCompleteCg(styles) {
       addedAt: current?.addedAt || now,
       reason: current?.reason ?? "",
       method: "cg",
+      generatedAt: current?.generatedAt || "",
       shotShootId: CG_SHOOT_ID,
       shotAt: now,
     };

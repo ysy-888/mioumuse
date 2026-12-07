@@ -109,6 +109,12 @@ function hasStyleImages(styleNo, color) {
     : false;
 }
 
+/** Whether a known model photo index is missing any counted colour. */
+function hasMissingColorPhotos(styleNo) {
+  return arePhotosKnown() && getStyleColors(styleNo).some(style =>
+    !isCancelledStatus(style.status) && !hasStyleImages(style.styleNo, style.color));
+}
+
 function getStyleImageEntries(styleNo, color) {
   return styleImageIndex.get(styleImageKey(styleNo, color)) ?? [];
 }
@@ -575,6 +581,10 @@ function refreshStyleImageViews() {
   if (getCurrentAppView() === "pos" && typeof renderPoView === "function") renderPoView();
   // Need to Shoot's and the shoots' types follow the photos (js/store.js getShootType).
   if (typeof isPhotoshootView === "function" && isPhotoshootView()) renderPhotoshootsView();
+  if (typeof paneShootId !== "undefined" && paneShootId) {
+    const shoot = getPhotoshootById(paneShootId);
+    if (shoot) renderShootPane(shoot);
+  }
   if (typeof refreshStylePane === "function") refreshStylePane();
   if (typeof refreshBannerViews === "function") refreshBannerViews();
   document.querySelectorAll("#bannerFormStyles .banner-style-row").forEach(row => {
