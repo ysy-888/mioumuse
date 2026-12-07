@@ -71,11 +71,12 @@ function clearColumnFilter(tableId, col) {
  * SORT ↓ ↑ at its top. (`sortable` is still accepted — the header's
  * th-no-sort class is what decides.)
  */
-function initColumnFilter(tableId, col, { options, onChange, width = null, hideByDefault = null, el = null }) {
+function initColumnFilter(tableId, col, { options, onChange, width = null, hideByDefault = null, el = null, groupMonthsByYear = false }) {
   // `el`: a header of its own inside a th (the Styles table's Qty sub-headers).
   const th = el ?? document.querySelector(`#${tableId} thead th[data-col="${col}"]`);
   if (!th) return;
   const entry = { selected: null, options, onChange, th, width, hideByDefault, useDefault: Boolean(hideByDefault) };
+  if (groupMonthsByYear) entry.openYears = new Set([String(new Date().getFullYear())]);
   if (entry.useDefault) th.classList.add("filter-active");
   columnFilters.set(columnFilterId(tableId, col), entry);
   th.classList.add("th-filterable");
@@ -212,28 +213,98 @@ function renderColumnFilterList() {
     list.innerHTML = '<div class="column-filter-empty">Nothing to filter yet</div>';
     return;
   }
-  list.replaceChildren(...options.map(({ key, label, count, icon }) => {
-    const row = document.createElement("label");
-    row.className = "column-filter-option";
-    const cb = document.createElement("input");
-    cb.type = "checkbox";
-    cb.checked = columnFilterDraft.has(key);
-    cb.addEventListener("change", () => {
-      if (cb.checked) columnFilterDraft.add(key); else columnFilterDraft.delete(key);
-    });
-    const text = document.createElement("span");
-    text.className = "column-filter-option-label";
-    if (icon) text.innerHTML = icon;
-    text.append(document.createTextNode(label));
-    row.append(cb, text);
-    if (count != null) {
-      const n = document.createElement("span");
-      n.className = "column-filter-count";
-      n.textContent = count.toLocaleString();
-      row.appendChild(n);
+  const { openYears } = openColumnFilter;
+  if (!openYears) {
+    list.replaceChildren(...options.map(createColumnFilterOption));
+    return;
+  }
+
+  const years = new Map();
+  const undated = [];
+  options.forEach(option => {
+    if (option.key === BLANK_FILTER_LABEL) {
+      undated.push(createColumnFilterOption(option));
+      return;
     }
-    return row;
-  }));
+    const year = option.key.slice(0, 4);
+    if (!years.has(year)) years.set(year, []);
+    years.get(year).push(option);
+  });
+  list.replaceChildren(...undated, ...Array.from(years, ([year, months]) =>
+    createColumnFilterYear(year, months, openYears)));
+}
+
+function createColumnFilterOption({ key, label, count, icon }) {
+  const row = document.createElement("label");
+  row.className = "column-filter-option";
+  const cb = document.createElement("input");
+  cb.type = "checkbox";
+  cb.checked = columnFilterDraft.has(key);
+  cb.addEventListener("change", () => {
+    if (cb.checked) columnFilterDraft.add(key); else columnFilterDraft.delete(key);
+  });
+  const text = document.createElement("span");
+  text.className = "column-filter-option-label";
+  if (icon) text.innerHTML = icon;
+  text.append(document.createTextNode(label));
+  row.append(cb, text);
+  if (count != null) {
+    const n = document.createElement("span");
+    n.className = "column-filter-count";
+    n.textContent = count.toLocaleString();
+    row.appendChild(n);
+  }
+  return row;
+}
+
+function createColumnFilterYear(year, options, openYears) {
+  const group = document.createElement("div");
+  group.className = "column-filter-year";
+  const row = document.createElement("div");
+  row.className = "column-filter-option";
+  const checkbox = document.createElement("input");
+  checkbox.type = "checkbox";
+  checkbox.setAttribute("aria-label", `All of ${year}`);
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "column-filter-year-toggle";
+  const months = document.createElement("div");
+  months.className = "column-filter-year-months";
+  months.append(...options.map(createColumnFilterOption));
+
+  const syncExpanded = () => {
+    const open = openYears.has(year);
+    button.setAttribute("aria-expanded", String(open));
+    const chevron = document.createElement("span");
+    chevron.setAttribute("aria-hidden", "true");
+    chevron.textContent = open ? "▾" : "▸";
+    button.replaceChildren(document.createTextNode(year), chevron);
+    months.hidden = !open;
+  };
+  button.addEventListener("click", () => {
+    if (openYears.has(year)) openYears.delete(year);
+    else openYears.add(year);
+    syncExpanded();
+  });
+  const syncChecked = () => {
+    const selected = options.filter(({ key }) => columnFilterDraft.has(key)).length;
+    checkbox.checked = selected === options.length;
+    checkbox.indeterminate = selected > 0 && selected < options.length;
+  };
+  months.addEventListener("change", syncChecked);
+  checkbox.addEventListener("change", () => {
+    for (const { key } of options) {
+      if (checkbox.checked) columnFilterDraft.add(key);
+      else columnFilterDraft.delete(key);
+    }
+    months.replaceChildren(...options.map(createColumnFilterOption));
+    syncChecked();
+  });
+  syncExpanded();
+  syncChecked();
+  row.append(checkbox, button);
+  group.append(row, months);
+  return group;
 }
 
 /** Under the funnel — centred on it, kept inside the window — just below the header. */
@@ -289,6 +360,7 @@ function initColumnFilterPopover() {
   document.addEventListener("keydown", e => {
     if (e.key === "Escape") closeColumnFilterPopover();
     if (e.key === "Enter" && openColumnFilter && document.getElementById("columnFilterPopover")?.contains(document.activeElement)) {
+      if (document.activeElement.closest(".column-filter-year button")) return;
       e.preventDefault();
       applyColumnFilterFromPopover();
     }
@@ -310,7 +382,7 @@ function monthFilterKey(ymdValue) {
 }
 
 /** One option per month present, oldest first, then (Blank) — with counts. */
-function monthFilterOptions(dates) {
+function monthFilterOptions(dates, { monthOnly = false } = {}) {
   const counts = new Map();
   dates.forEach(d => {
     const key = monthFilterKey(d);
@@ -323,6 +395,6 @@ function monthFilterOptions(dates) {
       count: counts.get(key),
       label: key === BLANK_FILTER_LABEL
         ? "No IHD"
-        : new Date(Number(key.slice(0, 4)), Number(key.slice(5, 7)) - 1, 1).toLocaleString(undefined, { month: "long", year: "numeric" }),
+        : new Date(Number(key.slice(0, 4)), Number(key.slice(5, 7)) - 1, 1).toLocaleString(undefined, { month: "long", year: monthOnly ? undefined : "numeric" }),
     }));
 }

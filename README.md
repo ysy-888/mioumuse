@@ -1010,12 +1010,13 @@ the button reads **Save N41 ids**). The first import with the `id` column
 links every style; renames can only be caught after that. A colour N41
 replaced with a *new* record (a new id) still comes in as new, and the old
 one stays.
-Deleted styles in the file are skipped (the line under the title counts them).
+Style Master updates N41 fields for matching deleted styles. The preview counts
+these updates, and the styles stay in Deleted.
 
 **Deleting styles:** tick them in the Styles table and click **Delete**. A
 deleted Style # + Color stays in the database, marked with `deleted_at`, but
 it's left out everywhere in the app (Styles, Need to Shoot, POs, banners),
-and an import skips it, so it doesn't come back. Any still waiting on Need to Shoot come
+and Style Master imports preserve its deleted flag. Any still waiting on Need to Shoot come
 off it. The trash button in the toolbar (there once something's deleted)
 shows the deleted styles instead; tick some and **Restore** brings them
 back. Needs the `deleted_at` SQL in `supabase-schema.sql`.

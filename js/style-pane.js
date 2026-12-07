@@ -5,7 +5,7 @@
  * other, read from the linked image folder.
  */
 
-let paneStyle = null; // { styleNo, color } while the pane is open
+let paneStyle = null; // { styleNo, color, deleted } — deleted tracks the view that opened the pane
 let stylePaneUrls = [];
 /** The style (styleKey) whose PO list is unfolded, if any. */
 let stylePanePosOpenFor = "";
@@ -89,7 +89,7 @@ function renderStylePaneSummary(style) {
     ...field("Category", createStylePaneCategory(style)),
     block("Memo", memo),
     createStylePaneQtys(style),
-    ...field("Notes", createStylePaneNotes(style), { wide: true }),
+    ...field("Notes", style.deletedAt ? style.notes : createStylePaneNotes(style), { wide: true }),
     ...field("Samples", createStylePaneSamples(style), { wide: true }),
     ...field("PO", poValue, { wide: true }),
   );
@@ -121,7 +121,7 @@ function createStylePaneAvailable(style) {
   wrap.className = "style-pane-available";
   const pill = createAvailablePill(style.availableDate, style);
   if (pill) wrap.appendChild(pill);
-  if (style.ihdFromPo) {
+  if (style.ihdFromPo || style.deletedAt) {
     if (style.ihd && !isPlaceholderDate(style.ihd)) {
       const ihd = createPoIhdText(style);
       ihd.classList.add("style-pane-ihd");
@@ -226,9 +226,11 @@ function renderStylePaneHeader(style) {
   name.className = "style-pane-name";
   name.dataset.copyStyleNo = style.styleNo;
   name.title = "Right-click to copy the style number";
-  const colors = getStyleColors(style.styleNo);
+  const deleted = Boolean(style.deletedAt);
+  const fromDeletedView = paneStyle.deleted;
+  const colors = getStylePaneColors(style.styleNo, fromDeletedView);
   // How many colours it comes in (Cancelled on N41 not counted), after the colour.
-  const colorCount = createColorCountBadge(style.styleNo);
+  const colorCount = deleted ? null : createColorCountBadge(style.styleNo);
   if (colors.length < 2) {
     name.textContent = `${style.styleNo} · ${style.color}`;
     title.replaceChildren(name);
@@ -242,7 +244,9 @@ function renderStylePaneHeader(style) {
     select.setAttribute("aria-label", "Colour");
     select.title = `${colors.length} colours — pick one`;
     colors.forEach(c => select.add(new Option(c.color, c.color, false, c.color === style.color)));
-    select.addEventListener("change", () => openStylePane(style.styleNo, select.value));
+    select.addEventListener("change", () => {
+      openStylePane(style.styleNo, select.value, { deleted: fromDeletedView });
+    });
     pick.appendChild(select);
     title.replaceChildren(name, pick);
   }
@@ -261,7 +265,7 @@ function renderStylePaneHeader(style) {
   const magento = status("Magento", createStyleMgStatusCell(style));
   const sku = styleMgSku(style);
   const indexed = sku ? mgIndex?.get(sku) : null;
-  if (indexed && (indexed.status === 1 || indexed.status === 2)) {
+  if (!deleted && indexed && (indexed.status === 1 || indexed.status === 2)) {
     const product = mgPage.items.find(p => p.sku === sku) ?? { ...indexed, sku };
     magento.appendChild(createMgStatusSwitch(product, {
       onSaved: () => {
@@ -339,7 +343,7 @@ function renderStylePaneSample(style, noteEl) {
   if (samplePhotoState === "unsupported") return;
   const box = document.createElement("div");
   box.className = "style-pane-sample";
-  box.dataset.sampleDrop = "";
+  if (!style.deletedAt) box.dataset.sampleDrop = "";
   box.dataset.style = style.styleNo;
   box.dataset.color = style.color;
   const [sample] = getSamplePhotoEntries(style.styleNo, style.color);
@@ -367,6 +371,8 @@ function renderStylePaneSample(style, noteEl) {
       link.appendChild(img);
       fig.prepend(link);
     }).catch(() => fig.classList.add("is-error"));
+  } else if (style.deletedAt) {
+    return;
   } else {
     box.classList.add("is-empty");
     const title = document.createElement("strong");
@@ -378,6 +384,11 @@ function renderStylePaneSample(style, noteEl) {
         ? "Reconnect the sample photo folder to pick one."
         : "Browse the sample photo folder, or drag an image file here.";
     box.append(title, hint);
+  }
+
+  if (style.deletedAt) {
+    wrap.replaceChildren(...(noteEl ? [noteEl] : []), box);
+    return;
   }
 
   // Pick from the folder, or get the folder going first (the click lets the browser ask).
@@ -411,9 +422,9 @@ function renderStylePanePhotos(style) {
   renderStylePanePhotoList(style);
   const shoot = document.getElementById("stylePaneShoot");
   const hasPhotos = getStyleImageEntries(style.styleNo, style.color).length > 0;
-  shoot.hidden = hasPhotos;
+  shoot.hidden = hasPhotos || Boolean(style.deletedAt);
   // Beside the shoot: which sample goes to it, as a dropdown (only samples it has).
-  shoot.replaceChildren(...(hasPhotos ? [] : [createStyleShootCell(style, { editSample: true })]));
+  shoot.replaceChildren(...(shoot.hidden ? [] : [createStyleShootCell(style, { editSample: true })]));
 }
 
 function renderStylePanePhotoList(style) {
@@ -461,8 +472,22 @@ function renderStylePanePhotoList(style) {
   }));
 }
 
+function findStylePaneRecord(styleNo, color, deleted) {
+  const deletedStyle = deleted
+    ? getDeletedStyles().find(style => style.styleNo === styleNo && style.color === color)
+    : null;
+  return deletedStyle ?? findStyle(styleNo, color);
+}
+
+function getStylePaneColors(styleNo, deleted) {
+  const active = getStyleColors(styleNo);
+  if (!deleted) return active;
+  return [...active, ...getDeletedStyles().filter(style => style.styleNo === styleNo)]
+    .sort((a, b) => a.color.localeCompare(b.color));
+}
+
 function renderStylePane() {
-  const style = paneStyle && findStyle(paneStyle.styleNo, paneStyle.color);
+  const style = paneStyle && findStylePaneRecord(paneStyle.styleNo, paneStyle.color, paneStyle.deleted);
   if (!style) return closeStylePane();
   renderStylePaneSummary(style); // the header too
   renderStylePanePhotos(style);
@@ -478,14 +503,14 @@ function syncStylePaneRows() {
   });
 }
 
-function openStylePane(styleNo, color) {
+function openStylePane(styleNo, color, { deleted = false } = {}) {
   const pane = document.getElementById("stylePane");
-  if (!pane || !findStyle(styleNo, color)) return;
+  if (!pane || !findStylePaneRecord(styleNo, color, deleted)) return;
   // One pane at a time.
   closeItemPane();
   // The Photoshoots page keeps its docked shoot open; the style pane sits over its right side.
   if (!isShootPaneDocked()) closeShootPane();
-  paneStyle = { styleNo, color };
+  paneStyle = { styleNo, color, deleted };
   renderStylePane();
   pane.hidden = false;
   pane.querySelector(".item-pane-body")?.scrollTo({ top: 0 });
@@ -511,7 +536,7 @@ function refreshStylePane() {
 
 /** After a field edit: redraw just the details, so the photos don't reload. */
 function refreshStylePaneSummary() {
-  const style = paneStyle && findStyle(paneStyle.styleNo, paneStyle.color);
+  const style = paneStyle && findStylePaneRecord(paneStyle.styleNo, paneStyle.color, paneStyle.deleted);
   if (style) {
     renderStylePaneSummary(style);
     renderStylePaneHistory(style); // the edit just made (js/activity.js)
@@ -534,7 +559,8 @@ const isStylePaneRow = (el, styleNo, color) => el.dataset.styleNo === styleNo &&
 
 /** The rows on screen the open style belongs to (else the first list showing). */
 function getStylePaneRowList() {
-  const lists = STYLE_PANE_ROW_LISTS
+  const selectors = paneStyle?.deleted ? ["#stylesTableBody tr[data-style-no]"] : STYLE_PANE_ROW_LISTS;
+  const lists = selectors
     .map(sel => [...document.querySelectorAll(sel)].filter(el => el.offsetParent !== null))
     .filter(rows => rows.length);
   if (!paneStyle) return lists[0] ?? [];
@@ -551,8 +577,9 @@ function moveStylePane(dir) {
   // Showing a colour the list doesn't have: step from its style's row.
   if (i < 0) i = rows.findIndex(el => isStylePaneRow(el, paneStyle.styleNo));
   const next = rows[i < 0 ? 0 : i + dir];
-  if (!next || !findStyle(next.dataset.styleNo, next.dataset.color)) return;
-  openStylePane(next.dataset.styleNo, next.dataset.color);
+  const { deleted } = paneStyle;
+  if (!next || !findStylePaneRecord(next.dataset.styleNo, next.dataset.color, deleted)) return;
+  openStylePane(next.dataset.styleNo, next.dataset.color, { deleted });
   next.scrollIntoView({ block: "nearest" });
   // A row picked by click (js/row-quick-select.js) moves along with it.
   if (quickRows.size === 1 && next.parentElement === quickBody) {
@@ -564,11 +591,12 @@ function moveStylePane(dir) {
 /** ← / →: the style's other colours, round and round. */
 function cycleStylePaneColor(dir) {
   if (!paneStyle) return;
-  const colors = getStyleColors(paneStyle.styleNo);
+  const { deleted } = paneStyle;
+  const colors = getStylePaneColors(paneStyle.styleNo, deleted);
   if (colors.length < 2) return;
   const i = colors.findIndex(c => c.color === paneStyle.color);
   const next = colors[(i + dir + colors.length) % colors.length];
-  openStylePane(next.styleNo, next.color);
+  openStylePane(next.styleNo, next.color, { deleted });
   const row = getStylePaneRowList().find(el => isStylePaneRow(el, next.styleNo, next.color));
   row?.scrollIntoView({ block: "nearest" });
 }

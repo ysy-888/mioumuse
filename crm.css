@@ -1643,6 +1643,21 @@ th.th-menu.filter-active.sorted-desc .th-filter-hit { color: #fff; }
 
 .column-filter-option:hover { background: var(--row-hover); }
 
+.column-filter-year-toggle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: space-between;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.column-filter-year-toggle span { color: var(--text-muted); }
+.column-filter-year-months .column-filter-option { padding-left: 30px; }
+
 .column-filter-group-heading {
   font-size: 10px;
   font-weight: 800;

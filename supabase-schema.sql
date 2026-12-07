@@ -265,7 +265,7 @@ create policy "photoshoots: own rows only" on photoshoots
 alter table styles add column if not exists ihd date;
 
 -- Deleted styles (Styles → tick → Delete) stay as rows with deleted_at set,
--- so a later import skips them instead of adding them back. Restore clears it.
+-- so Style Master can refresh their N41 fields. Restore clears deleted_at.
 alter table styles add column if not exists deleted_at timestamptz;
 
 -- Notes on a Style # + Color, typed in the app. Like IHD, the import never

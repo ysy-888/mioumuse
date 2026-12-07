@@ -201,9 +201,10 @@ function diffStyles(incoming) {
     if (!colorsByStyle.has(key)) colorsByStyle.set(key, []);
     colorsByStyle.get(key).push(s.color);
   });
-  // Deleted in the app: skipped, so they don't come back — by name or by N41 id.
-  const deleted = new Set(getDeletedStyles().map(s => styleKey(s.styleNo, s.color)));
-  const deletedIds = new Set(getDeletedStyles().map(s => s.n41Id).filter(Boolean));
+  const deleted = new Map(getDeletedStyles().map(s => [styleKey(s.styleNo, s.color), s]));
+  const deletedById = new Map(getDeletedStyles().filter(s => s.n41Id).map(s => [s.n41Id, s]));
+  const incomingKeys = new Set(incoming.map(s => styleKey(s.styleNo, s.color)));
+  const matchedDeleted = new Set();
   const added = [];
   const changed = [];
   /** [{ from: { styleNo, color }, to: { styleNo, color } }] — done before the save. */
@@ -211,21 +212,28 @@ function diffStyles(incoming) {
   /** Records whose only change is gaining their N41 id: saved, not listed. */
   const linked = [];
   let unchanged = 0;
-  let deletedSkipped = 0;
+  let deletedUpdated = 0;
   incoming.forEach(style => {
     const key = styleKey(style.styleNo, style.color);
-    if (deleted.has(key) || (style.n41Id && deletedIds.has(style.n41Id))) {
-      deletedSkipped += 1;
-      return;
+    const deletedMatch = deleted.get(key) ?? deletedById.get(style.n41Id);
+    // Keep the stored key for a deleted style, including when N41 renamed it.
+    if (deletedMatch) {
+      const storedKey = styleKey(deletedMatch.styleNo, deletedMatch.color);
+      if (matchedDeleted.has(storedKey) || (key !== storedKey && incomingKeys.has(storedKey))) return;
+      matchedDeleted.add(storedKey);
     }
-    // The same N41 record under another name: renamed in N41.
-    const sameId = style.n41Id ? byId.get(style.n41Id) : null;
+    // The same live N41 record under another name: renamed in N41.
+    const sameId = deletedMatch ? null : byId.get(style.n41Id);
     const renamedFrom = sameId && styleKey(sameId.styleNo, sameId.color) !== key ? sameId : null;
-    const current = renamedFrom ?? existing.get(key);
+    const current = deletedMatch ?? renamedFrom ?? existing.get(key);
     // A field the file doesn't carry (an older export without category) keeps
     // what the style has — "" if new.
     const inFile = STYLE_FIELDS.filter(f => f.key in style);
     const filled = { ...style };
+    if (deletedMatch) {
+      filled.styleNo = deletedMatch.styleNo;
+      filled.color = deletedMatch.color;
+    }
     STYLE_FIELDS.forEach(f => { if (!(f.key in filled)) filled[f.key] = current?.[f.key] ?? ""; });
     // Likewise the N41 id, for a file without the id column.
     if (!filled.n41Id) filled.n41Id = current?.n41Id ?? "";
@@ -243,13 +251,15 @@ function diffStyles(incoming) {
       renames.push({ from: { styleNo: renamedFrom.styleNo, color: renamedFrom.color }, to: { styleNo: style.styleNo, color: style.color } });
       diffs.unshift({ key: "rename", label: "Renamed", from: `${renamedFrom.styleNo} ${renamedFrom.color}`, to: `${style.styleNo} ${style.color}` });
     }
+    const idChanged = (current.n41Id ?? "") !== filled.n41Id;
+    if (deletedMatch && (diffs.length || idChanged)) deletedUpdated += 1;
     if (diffs.length) changed.push({ style: filled, diffs });
     else {
       unchanged += 1;
-      if ((current.n41Id ?? "") !== filled.n41Id) linked.push(filled);
+      if (idChanged) linked.push(filled);
     }
   });
-  return { added, changed, unchanged, deletedSkipped, renames, linked };
+  return { added, changed, unchanged, deletedUpdated, renames, linked };
 }
 
 // ── Changes view ─────────────────────────────────────────────────────────────
@@ -492,11 +502,14 @@ function createStyleChangesView({ added, changed }, { unchanged = 0, shootAction
 
     if (tab === "changed") {
       table.appendChild(headRow(["Style #", "Color", "Description", "What changed", ...shootHead]));
+      const deletedKeys = new Set(getDeletedStyles().map(s => styleKey(s.styleNo, s.color)));
       page.forEach(({ style, diffs }) => {
         const tr = styleRow(style);
         tr.append(cell(style.styleNo, "is-key style-change-link"), cell(style.color, "is-key"),
           cell(style.description, "style-import-desc"), changesCell(diffs));
-        if (shootActions) tr.appendChild(shootCell(style));
+        if (shootActions) {
+          tr.appendChild(deletedKeys.has(styleKey(style.styleNo, style.color)) ? cell("Deleted") : shootCell(style));
+        }
         table.appendChild(tr);
       });
     } else {
@@ -653,7 +666,7 @@ function renderStyleImportPreview() {
 
   const searchSlot = setStyleImportHead(
     `${plan.fileName} · ${plan.total.toLocaleString()} styles in the file · ${plan.skipped.toLocaleString()} blank / size rows skipped`
-      + (plan.deletedSkipped ? ` · ${plan.deletedSkipped.toLocaleString()} deleted ${plan.deletedSkipped === 1 ? "style" : "styles"} skipped` : "")
+      + (plan.deletedUpdated ? ` · ${plan.deletedUpdated.toLocaleString()} deleted ${plan.deletedUpdated === 1 ? "style" : "styles"} to update` : "")
       + (plan.renames.length ? ` · ${plan.renames.length.toLocaleString()} renamed in N41` : "")
       + (plan.linked.length ? ` · ${plan.linked.length.toLocaleString()} get their N41 id` : ""),
     plan,
@@ -697,6 +710,7 @@ async function confirmStyleImport() {
   }
 
   if (typeof applyStyleFilters === "function") applyStyleFilters();
+  if (plan.deletedUpdated && typeof refreshStylePaneSummary === "function") refreshStylePaneSummary();
   if (plan.renames.length) {
     refreshPhotoshootViews();
     if (typeof refreshBannerViews === "function") refreshBannerViews();
@@ -705,7 +719,8 @@ async function confirmStyleImport() {
   const summary = `Imported: ${plan.changed.length.toLocaleString()} updated` +
     (plan.renames.length ? ` (${plan.renames.length.toLocaleString()} renamed)` : "") +
     `, ${newStyles.length.toLocaleString()} new styles, ${newColors.length.toLocaleString()} new colors` +
-    (plan.linked.length ? `, ${plan.linked.length.toLocaleString()} linked to their N41 id` : "");
+    (plan.linked.length ? `, ${plan.linked.length.toLocaleString()} linked to their N41 id` : "") +
+    (plan.deletedUpdated ? ` · ${plan.deletedUpdated.toLocaleString()} updated in Deleted styles` : "");
   closeStyleImport(recorded
     ? { saved: true, summary, type: "success" }
     : { saved: true, summary: `${summary} — but it couldn't be added to Update history. Add the style_imports table in Supabase (it's in supabase-schema.sql).`, type: "error" });

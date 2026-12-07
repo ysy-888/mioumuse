@@ -7,7 +7,7 @@
  * with "Show more".
  *
  * Rows can be ticked (or all of the current view at once) and added to the
- * Need to Shoot list, or deleted (kept in the database so imports skip them;
+ * Need to Shoot list, or deleted (kept in the database so imports can refresh their N41 data;
  * the trash button lists them to restore); the Shoot column shows where each
  * style stands.
  */
@@ -357,6 +357,7 @@ function renderStyleFilters() {
 
 function setStyleShowDeleted(on) {
   styleShowDeleted = on;
+  if (paneStyle && paneStyle.deleted !== on) closeStylePane();
   selectedStyleKeys = new Set();
   applyStyleFilters();
 }
@@ -562,7 +563,7 @@ function addSampleStatusSelect(wrap, style) {
  * shows the colour's samples.
  */
 function createSampleChecks(style) {
-  const saved = findStyle(style.styleNo, style.color);
+  const saved = style.deletedAt ? style : findStyle(style.styleNo, style.color);
   const wrap = document.createElement("span");
   wrap.className = "sample-checks";
   const box = (label, checked, enabled, title, onChange) => {
@@ -571,10 +572,10 @@ function createSampleChecks(style) {
     const input = document.createElement("input");
     input.type = "checkbox";
     input.checked = checked;
-    input.disabled = !saved || !enabled;
+    input.disabled = !saved || Boolean(style.deletedAt) || !enabled;
     input.setAttribute("aria-label", `${label} sample for ${style.styleNo} ${style.color}`);
     input.addEventListener("change", () => onChange(input));
-    l.title = saved ? title : "Not in the Styles database";
+    l.title = style.deletedAt ? "Deleted style" : saved ? title : "Not in the Styles database";
     l.append(input, document.createTextNode(label));
     // Keep a click from opening the row it sits in.
     l.addEventListener("click", e => e.stopPropagation());
@@ -938,8 +939,8 @@ function syncStyleSelectionUi() {
 }
 
 /**
- * Delete the ticked styles: hidden everywhere in the app and skipped by
- * later imports, but kept in the database, so they can be restored. Any
+ * Delete the ticked styles: kept in the database for N41 updates and
+ * restoration from the Deleted view. Any
  * still waiting on Need to Shoot come off it.
  */
 async function deleteSelectedStyles() {
@@ -951,7 +952,7 @@ async function deleteSelectedStyles() {
   });
   const n = styles.length === 1 ? `${styles[0].styleNo} ${styles[0].color}` : `${styles.length.toLocaleString()} styles`;
   const extra = waiting.length ? `\n\n${waiting.length.toLocaleString()} of them ${waiting.length === 1 ? "comes" : "come"} off Need to Shoot.` : "";
-  if (!confirm(`Delete ${n}?\n\nThey're hidden from the app and skipped when the Style Master is imported again. Restore them from the Deleted styles button.${extra}`)) return;
+  if (!confirm(`Delete ${n}?\n\nThey stay in Deleted styles and still receive Style Master updates. Restore them from the Deleted styles button.${extra}`)) return;
   try {
     await setStylesDeleted(styles, true);
     if (waiting.length) await removeFromShootList(waiting);
@@ -973,6 +974,7 @@ async function restoreSelectedStyles() {
     selectedStyleKeys = new Set();
     // Nothing left to restore: back to the styles.
     if (!getDeletedStyles().length) styleShowDeleted = false;
+    if (paneStyle?.deleted) refreshStylePane();
     applyStyleFilters({ keepShown: true });
     refreshPhotoshootViews();
     showIndicator(`Restored ${n}`, "success");
@@ -1102,9 +1104,10 @@ function initStylesView() {
     sortable: true,
   });
   initColumnFilter("stylesTable", "available", {
-    options: () => monthFilterOptions(getAllStyles().map(s => s.availableDate)).map(option => ({
+    groupMonthsByYear: true,
+    options: () => monthFilterOptions(getAllStyles().map(s => s.availableDate), { monthOnly: true }).map(option => ({
       ...option,
-      label: option.key === BLANK_FILTER_LABEL ? "No Available date" : formatMonYY(option.key),
+      label: option.key === BLANK_FILTER_LABEL ? "No Available date" : option.label,
     })),
     onChange: () => applyStyleFilters(),
     sortable: true,
@@ -1131,7 +1134,7 @@ function initStylesView() {
     }
     if (e.target.closest('td[data-col="ihd"], td[data-col="notes"], .shoot-picker')) return;
     const tr = e.target.closest("tr[data-style-no]");
-    if (tr) openStylePane(tr.dataset.styleNo, tr.dataset.color);
+    if (tr) openStylePane(tr.dataset.styleNo, tr.dataset.color, { deleted: styleShowDeleted });
   });
 
   // Header box: every row in the current view, not just the ones drawn.

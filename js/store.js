@@ -1246,7 +1246,7 @@ async function deleteCampaign(id) {
 
 let allStyles = [];
 /**
- * Deleted styles stay in the database (deleted_at set), so an import skips
+ * Deleted styles stay in the database (deleted_at set), and imports update
  * them instead of adding them back. They're left out of everything else.
  */
 let deletedStyles = [];
@@ -1733,18 +1733,25 @@ async function saveStyles(styles, onProgress) {
     const batch = styles.slice(i, i + BATCH);
     const res = await client.from("styles").upsert(batch.map(styleToRow), { onConflict: "user_id,style_no,color" });
     throwIfError(res);
+
+    // Use the current cache after each successful save to preserve CRM fields
+    // and reflect partial progress if a later batch fails.
+    const byKey = new Map(allStyles.map(s => [styleKey(s.styleNo, s.color), s]));
+    const deletedByKey = new Map(deletedStyles.map(s => [styleKey(s.styleNo, s.color), s]));
+    const updatedAt = new Date().toISOString();
+    batch.forEach(s => {
+      const key = styleKey(s.styleNo, s.color);
+      const deleted = deletedByKey.get(key);
+      if (deleted) {
+        withSampleStatus(Object.assign(deleted, s, { updatedAt }));
+        return;
+      }
+      byKey.set(key, withSampleStatus({ ihd: "", notes: "", ...byKey.get(key), ...s, updatedAt }));
+    });
+    allStyles = [...byKey.values()].sort((a, b) => a.styleNo.localeCompare(b.styleNo) || a.color.localeCompare(b.color));
+    indexStyles();
     onProgress?.(Math.min(i + BATCH, styles.length), styles.length);
   }
-  // Fold the saved records into the cache without a full reload.
-  const byKey = new Map(allStyles.map(s => [styleKey(s.styleNo, s.color), s]));
-  const now = new Date().toISOString();
-  // Merged over what's cached, so fields the import doesn't carry (IHD) stay.
-  styles.forEach(s => {
-    const key = styleKey(s.styleNo, s.color);
-    byKey.set(key, withSampleStatus({ ihd: "", notes: "", ...byKey.get(key), ...s, updatedAt: now }));
-  });
-  allStyles = [...byKey.values()].sort((a, b) => a.styleNo.localeCompare(b.styleNo) || a.color.localeCompare(b.color));
-  indexStyles();
 }
 
 /**
