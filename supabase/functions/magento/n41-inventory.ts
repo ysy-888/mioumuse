@@ -158,12 +158,14 @@ export async function syncN41InventoryBatch(request: RequestMagento, targets: Ta
       errors.push({ sku, error: "Expected one enabled simple product." });
       continue;
     }
-    const sources = (before.items ?? []).filter((s: any) => s.sku === sku && stock.sources.has(s.source_code));
-    if (sources.length !== 1) {
+    const assigned = (before.items ?? []).filter((s: any) => s.sku === sku);
+    const sources = assigned.filter((s: any) => stock.sources.has(s.source_code));
+    const source = sources[0] ?? (!assigned.length && stock.sources.size === 1
+      ? { source_code: stock.sources.values().next().value } : null);
+    if (!source || sources.length > 1) {
       errors.push({ sku, error: "Expected exactly one assigned website inventory source." });
       continue;
     }
-    const source = sources[0];
     const open = reserved.get(skuKey(sku)) ?? 0;
     const quantity = packs + open;
     if (!Number.isFinite(quantity) || quantity < 0) { errors.push({ sku, error: "Invalid Magento quantity." }); continue; }
