@@ -33,9 +33,9 @@ const MG_TYPES = {
 };
 
 /** Columns the header sorts by (Magento's names live in the Edge Function). */
-// The last nine sort here, not in Magento (js/magento-availability.js MG_LOCAL_COLS).
+// Stock and N41 columns sort here (js/magento-availability.js MG_LOCAL_COLS).
 const MG_SORTABLE = new Set(["name", "sku", "type", "price", "status", "visibility", "updatedAt",
-  "n41Avail", "n41Inv", "n41Oh", "n41Wip", "n41Oo", "n41Ats", "qty", "salableQty", "stockStatus", "preOrderDate"]);
+  "n41Avail", "n41Inv", "n41Oh", "n41Wip", "n41Oo", "n41Ats", "n41AtsPacks", "qty", "salableQty", "stockStatus", "preOrderDate"]);
 
 let mgSubview = "products";
 let mgLoadedOnce = false;
@@ -1006,6 +1006,10 @@ function renderMgProducts() {
       } else if (MG_N41_QTY[col]) {
         td.className = "mg-num";
         td.textContent = formatMgN41Qty(product, MG_N41_QTY[col]);
+      } else if (col === "n41AtsPacks") {
+        td.className = "mg-num";
+        const target = mgN41PackTarget(product.sku, product.type);
+        if (target) td.textContent = target.packs.toLocaleString();
       }
       else if (col === "visibility") td.textContent = MG_VISIBILITY[product.visibility] ?? EMPTY_DISPLAY;
       else if (col === "updatedAt") td.textContent = formatMgDate(product.updatedAt);

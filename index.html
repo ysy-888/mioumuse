@@ -8,7 +8,7 @@
 <link rel="apple-touch-icon" href="favicon.png?v=2" />
 <!-- CodeMirror's own styles (before crm.css, which recolours it); its scripts load when Edit HTML is first opened (js/email.js). -->
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css" />
-<link rel="stylesheet" href="crm.css?v=20261208-magento-quantities" />
+<link rel="stylesheet" href="crm.css?v=20261208-n41-ats-packs" />
 </head>
 <body>
 
@@ -1243,6 +1243,7 @@
         <col class="col-n41qty" />
         <col class="col-n41qty" />
         <col class="col-n41qty" />
+        <col class="col-n41packs" />
         <col class="col-categories" />
         <col class="col-updated" />
       </colgroup>
@@ -1268,6 +1269,7 @@
           <th data-col="n41Wip" title="Work in progress, from N41's ATS report">WIP</th>
           <th data-col="n41Oo" title="On order, from N41's ATS report">OO</th>
           <th data-col="n41Ats" title="Available to sell, from N41's ATS report (Magento's own is the ATS column)">N41&#10;ATS</th>
+          <th data-col="n41AtsPacks" title="Saved N41 ATS divided by prepack size and rounded down to whole packs">N41 ATS&#10;(Packs)</th>
           <th data-col="categories">Categories</th>
           <th data-col="updatedAt">Updated</th>
         </tr>
@@ -2528,9 +2530,9 @@
 <script src="js/ats-import.js?v=20261208-ats-index"></script>
 <script src="js/n41-import.js?v=20261207-1744"></script>
 <script src="js/style-pane.js?v=20261207-style-master"></script>
-<script src="js/magento.js?v=20261208-ats-index"></script>
+<script src="js/magento.js?v=20261208-n41-ats-packs"></script>
 <script src="js/magento-category-import.js?v=20261207-1744"></script>
-<script src="js/magento-availability.js?v=20261208-ats-index"></script>
+<script src="js/magento-availability.js?v=20261208-n41-ats-packs"></script>
 <script src="js/magento-photos.js?v=20261207-1744"></script>
 <script src="js/magento-group-order.js?v=20261207-1744"></script>
 <script src="js/magento-sales.js?v=20261207-1744"></script>

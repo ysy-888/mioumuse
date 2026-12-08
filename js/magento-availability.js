@@ -382,11 +382,15 @@ function mgAvailability(sku) {
 // ── ATS: N41 garment units versus Magento prepack quantities ───────────────
 
 /** Magento's prepack is a ratio such as "3,2,1", not an option ID. */
+function mgN41PackTarget(sku, type) {
+  return type === "simple" && !mgDuplicateSkus.has(sku) ? mgAtsTargets.get(sku) : undefined;
+}
+
 /** Missing data stays unknown; stock Qty never stands in for Magento ATS. */
 function mgAtsComparison(product) {
   if (product.type === "grouped") return { state: "not-applicable", message: "Grouped products have no ATS of their own." };
   if (mgDuplicateSkus.has(product.sku)) return { state: "unknown", message: "Duplicate SKU: compare the individual records in Magento." };
-  const target = mgAtsTargets.get(product.sku);
+  const target = mgN41PackTarget(product.sku, product.type);
   if (!target) return { state: "unknown", message: "No saved N41 ATS prepack target for this SKU." };
   const { units, packSize, packs: expected } = target;
   const ats = mgSalable.get(product.sku);
@@ -466,7 +470,7 @@ function mgAvailableNoPicture(sku, product = null) {
 // that page is loaded. Grouped items have none of these but Stock Status:
 // a filter on the others leaves them out, and they sort last.
 
-const MG_LOCAL_COLS = ["n41Avail", "n41Inv", "n41Oh", "n41Wip", "n41Oo", "n41Ats", "qty", "salableQty", "stockStatus", "preOrderDate"];
+const MG_LOCAL_COLS = ["n41Avail", "n41Inv", "n41Oh", "n41Wip", "n41Oo", "n41Ats", "n41AtsPacks", "qty", "salableQty", "stockStatus", "preOrderDate"];
 
 /** A product's value in one of those columns (null when blank). */
 function mgLocalValue(col, sku, r = mgIndex?.get(sku)) {
@@ -475,6 +479,7 @@ function mgLocalValue(col, sku, r = mgIndex?.get(sku)) {
   if (r.type === "grouped") return null;
   if (col === "qty") return r.qty ?? null;
   if (col === "salableQty") return mgSalable.get(sku) ?? null;
+  if (col === "n41AtsPacks") return mgN41PackTarget(sku, r.type)?.packs ?? null;
   if (col === "preOrderDate") return r.preOrderDate || null;
   const style = mgProductStyles({ sku, type: r.type })[0]; // js/magento.js
   if (!style) return null;

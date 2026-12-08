@@ -9124,6 +9124,7 @@ tr:hover .shoot-picker.is-unpicked,
 .mg-products-table .col-available  { width: 150px; min-width: 140px; }
 .mg-products-table .col-n41avail   { width: 104px; min-width: 96px; }
 .mg-products-table .col-n41qty     { width: 64px;  min-width: 56px; }
+.mg-products-table .col-n41packs   { width: 84px;  min-width: 76px; }
 .mg-products-table .col-n41inv     { width: 84px;  min-width: 80px; }
 .mg-products-table .col-stock      { width: 120px; min-width: 110px; }
 .mg-products-table .col-color      { width: 120px; min-width: 100px; }
@@ -9145,11 +9146,11 @@ tr:hover .shoot-picker.is-unpicked,
   background-color: color-mix(in srgb, var(--header-bg) 55%, var(--border-strong));
 }
 #mgProductsTable :is(th, td)[data-col="n41Oh"] { border-inline-start: 1px solid var(--border-strong); }
-#mgProductsTable :is(th, td)[data-col="n41Ats"] { border-inline-end: 1px solid var(--border-strong); }
-#mgProductsTable thead th:is([data-col="n41Oh"], [data-col="n41Wip"], [data-col="n41Oo"], [data-col="n41Ats"]) {
+#mgProductsTable :is(th, td)[data-col="n41AtsPacks"] { border-inline-end: 1px solid var(--border-strong); }
+#mgProductsTable thead th:is([data-col="n41Oh"], [data-col="n41Wip"], [data-col="n41Oo"], [data-col="n41Ats"], [data-col="n41AtsPacks"]) {
   border-top: 1px solid var(--border-strong);
 }
-#mgProductsTable tbody tr:last-child td:is([data-col="n41Oh"], [data-col="n41Wip"], [data-col="n41Oo"], [data-col="n41Ats"]) {
+#mgProductsTable tbody tr:last-child td:is([data-col="n41Oh"], [data-col="n41Wip"], [data-col="n41Oo"], [data-col="n41Ats"], [data-col="n41AtsPacks"]) {
   border-bottom: 1px solid var(--border-strong);
 }
 #mgProductsTable td[data-col="n41Ats"] { font-weight: 700; }
