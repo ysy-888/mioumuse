@@ -121,11 +121,12 @@ async function openPacks(request: RequestMagento) {
 }
 
 async function websiteStock(request: RequestMagento) {
-  const websites = (await request("/store/websites")).filter((site: any) => Number(site.id) > 0);
-  const stocks = new Set(await Promise.all(websites.map(async (site: any) =>
-    Number((await request(`/inventory/stock-resolver/website/${encodeURIComponent(site.code)}`)).stock_id))));
-  const stockId = stocks.values().next().value;
-  if (stocks.size !== 1 || !stockId) throw new Error("The ATS sync requires one shared Magento website stock.");
+  const response = await request(`/inventory/stocks?${search(1, 100, "items[stock_id,extension_attributes[sales_channels[type]]],total_count")}`);
+  if (Number(response.total_count) > 100) throw new Error("Too many Magento stocks to resolve the website stock.");
+  const stocks = (response.items ?? []).filter((stock: any) =>
+    (stock.extension_attributes?.sales_channels ?? []).some((channel: any) => channel.type === "website"));
+  const stockId = Number(stocks[0]?.stock_id);
+  if (stocks.length !== 1 || !stockId) throw new Error("The ATS sync requires one shared Magento website stock.");
   const links = await request(`/inventory/stock-source-links?${search(1, 100, "items[source_code],total_count", [["stock_id", String(stockId), "eq"]])}`);
   if (Number(links.total_count) > 100) throw new Error("Too many sources on the Magento website stock.");
   const sources = (links.items ?? []).map((row: any) => String(row.source_code));
