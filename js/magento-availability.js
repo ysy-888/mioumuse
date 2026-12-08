@@ -276,6 +276,11 @@ function mgOwnConditions(sku) {
   const reasons = [];
   let unknown = false;
   if (r.status !== 1) reasons.push("Disabled");
+  if (r.type === "simple") {
+    if (r.qty === null || r.qty === undefined) unknown = true;
+    else if (r.qty < 1) reasons.push(`Qty ${r.qty}`);
+    return { ok: reasons.length ? false : unknown ? null : true, reasons };
+  }
   if (r.type !== "grouped") {
     const salable = mgSalable.get(sku);
     if (typeof salable === "number") {

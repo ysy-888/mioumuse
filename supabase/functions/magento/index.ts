@@ -85,6 +85,7 @@
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { AsyncLocalStorage } from "node:async_hooks";
+import { planN41Inventory, syncN41InventoryBatch } from "./n41-inventory.ts";
 
 // The store's address only — anything from "/rest" on (pasted from an API
 // URL) is dropped, so "https://shop.com/rest/V1" still works.
@@ -93,7 +94,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
  * copy running in Supabase is older than the app expects. Bump it (and
  * MG_HELPER_VERSION in js/magento.js) whenever this file changes.
  */
-const HELPER_VERSION = "2026-12-02.1";
+const HELPER_VERSION = "2026-12-08.1";
 
 /**
  * Where a request's time went: each Magento call is counted and timed, per
@@ -1981,6 +1982,24 @@ const actions: Record<string, (p: any) => Promise<unknown>> = {
         ];
       }),
     };
+  },
+
+  async n41InventoryPlan({ atsAt, _n41Client }) {
+    if (typeof atsAt !== "string" || !Number.isFinite(Date.parse(atsAt))) throw new UserError("Select a saved N41 ATS import.");
+    const rows = [];
+    for (let from = 0; ; from += 500) {
+      const { data, error } = await _n41Client.from("styles").select("style_no,color,category,n41_ats")
+        .eq("ats_at", atsAt).order("style_no").order("color").range(from, from + 499);
+      if (error) throw new Error(error.message);
+      rows.push(...data);
+      if (data.length < 500) break;
+    }
+    if (!rows.length) throw new UserError("No N41 ATS rows found for this import.");
+    return planN41Inventory(mg, rows);
+  },
+
+  async n41InventoryBatch({ targets }) {
+    return syncN41InventoryBatch(mg, targets);
   },
 
   // ── Orders ──

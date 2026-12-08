@@ -76,9 +76,42 @@ async function readAtsFile(file) {
 async function saveAtsRows(rows, onProgress) {
   const plan = planAtsImport(rows);
   if (!plan.list.length) throw new Error("None of the ATS report's Style # + Colors are in the Styles database.");
-  await saveStyleAts(plan.list, onProgress);
+  const atsAt = await saveStyleAts(plan.list, onProgress);
   if (getCurrentAppView() === "magento" && typeof renderMgProducts === "function") renderMgProducts();
   if (getCurrentAppView() === "styles" && typeof applyStyleFilters === "function") applyStyleFilters({ keepShown: true });
   const skipped = plan.unmatched.length ? `, ${plan.unmatched.length.toLocaleString()} not in Styles skipped` : "";
-  return `ATS: ${plan.list.length.toLocaleString()} colours (${plan.changed.length.toLocaleString()} changed${skipped})`;
+  const summary = `ATS: ${plan.list.length.toLocaleString()} colours (${plan.changed.length.toLocaleString()} changed${skipped})`;
+  try {
+    const result = await syncAtsToMagento(atsAt);
+    return `${summary} · ${result}`;
+  } catch (err) {
+    throw new Error(`${summary} saved. Magento sync incomplete: ${err.message}`);
+  }
+}
+
+async function syncAtsToMagento(atsAt) {
+  setN41Message("Matching the saved N41 ATS report to Magento inventory…");
+  const { targets, skipped } = await callMagento("n41InventoryPlan", { atsAt });
+  const errors = [];
+  let changed = 0;
+  for (let from = 0; from < targets.length; from += 100) {
+    setN41Message(`Syncing Magento inventory… ${from.toLocaleString()} of ${targets.length.toLocaleString()}`);
+    const batches = [targets.slice(from, from + 50), targets.slice(from + 50, from + 100)].filter(batch => batch.length);
+    const results = await Promise.allSettled(batches.map(batch => callMagento("n41InventoryBatch", { targets: batch })));
+    results.forEach((result, index) => {
+      if (result.status === "rejected") {
+        errors.push({ sku: batches[index][0].sku, error: result.reason.message });
+        return;
+      }
+      changed += result.value.items.filter(item => item.changed).length;
+      errors.push(...result.value.errors);
+    });
+  }
+  if (targets.length) void loadMgIndex({ force: true });
+  if (errors.length) {
+    const details = errors.slice(0, 3).map(({ sku, error }) => `${sku} (${error})`).join(", ");
+    throw new Error(`${changed.toLocaleString()} updated. ${errors.length.toLocaleString()} errors. ${details}`);
+  }
+  const held = skipped.missingAts + skipped.ambiguous;
+  return `Magento: ${changed.toLocaleString()} updated, ${(targets.length - changed).toLocaleString()} already matched${held ? `, ${held.toLocaleString()} without a usable match in this import` : ""}`;
 }

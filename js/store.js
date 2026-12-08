@@ -1714,6 +1714,7 @@ async function saveStyleAts(rows, onProgress) {
     });
     onProgress?.(Math.min(i + BATCH, rows.length), rows.length);
   }
+  return at;
 }
 
 /** Distinct Style #s, for suggestions as you type. */
