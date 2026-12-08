@@ -9141,6 +9141,18 @@ tr:hover .shoot-picker.is-unpicked,
 .mg-products-table .col-categories { width: auto;  min-width: 160px; }
 /* The narrow figure columns: less side padding, so label and funnel share a line. */
 .mg-products-table :is(th, td):is([data-col="n41Inv"], [data-col="n41Oh"], [data-col="n41Wip"], [data-col="n41Oo"], [data-col="n41Ats"], [data-col="qty"], [data-col="salableQty"]) { padding-left: 6px; padding-right: 6px; }
+#mgProductsTable thead th:is([data-col="qty"], [data-col="salableQty"]) {
+  background-color: color-mix(in srgb, var(--header-bg) 55%, var(--border-strong));
+}
+#mgProductsTable :is(th, td)[data-col="n41Oh"] { border-inline-start: 1px solid var(--border-strong); }
+#mgProductsTable :is(th, td)[data-col="n41Ats"] { border-inline-end: 1px solid var(--border-strong); }
+#mgProductsTable thead th:is([data-col="n41Oh"], [data-col="n41Wip"], [data-col="n41Oo"], [data-col="n41Ats"]) {
+  border-top: 1px solid var(--border-strong);
+}
+#mgProductsTable tbody tr:last-child td:is([data-col="n41Oh"], [data-col="n41Wip"], [data-col="n41Oo"], [data-col="n41Ats"]) {
+  border-bottom: 1px solid var(--border-strong);
+}
+#mgProductsTable td[data-col="n41Ats"] { font-weight: 700; }
 .mg-products-table .col-updated    { width: 96px;  min-width: 90px; }
 .mg-products-table tbody tr.clickable-row { cursor: pointer; }
 .mg-products-table tbody tr.is-open td { background: var(--row-selected-bg); }
@@ -13355,8 +13367,9 @@ body.is-po-detail-open .toolbar { display: none !important; }
 
 .mg-cat-product-table th[data-col="visibility"], .mg-cat-product-table td[data-col="visibility"] { min-width: 180px; }
 
-/* Available Simple products share a quiet tint on both Magento tables. */
-.mg-products-table tr.mg-row-available:not(.is-open):not(.row-quick-selected):not(:hover):not(:has(input.row-select:checked)) > td,
+/* Keep the Products availability tint on the selection and summary cells. */
+.mg-products-table tr.mg-row-available:not(.is-open):not(.row-quick-selected):not(:hover):not(:has(input.row-select:checked))
+  > td:is([data-col="select"], [data-col="type"], [data-col="available"], [data-col="image"], [data-col="name"]),
 .mg-cat-product-table tr.mg-row-available:not(.is-picked):not(.row-quick-selected):not(:hover):not(:has(input.row-select:checked)) > td { background: rgba(25, 160, 110, 0.045); }
 .mg-cat-product-table th[data-col^="n41"], .mg-cat-product-table td[data-col^="n41"] { min-width: 60px; padding-left: 5px; padding-right: 5px; }
 .mg-cat-product-table td[data-col^="n41"] { text-align: right; }
