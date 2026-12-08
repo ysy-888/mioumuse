@@ -51,17 +51,49 @@ const MG_INDEX_CACHE_KEY = scopedStorageKey("magentoCatalogIndex");
 const MG_SALABLE_CACHE_KEY = scopedStorageKey("magentoSalableQty");
 /** SKUs per salableQty call, and calls at once. */
 const MG_SALABLE_BATCH = 200;
-const MG_SALABLE_CALLS = 2;
-let mgCatalogSalableRun = 0;
 const mgFreshSalable = new Set();
-let mgAtsCheck = { running: false, completed: 0, total: 0, problem: "" };
+let mgAtsCheck = { running: false, problem: "" };
+let mgAtsSnapshot = null;
+let mgAtsTargets = new Map();
+
+function useMgAtsSnapshot(snapshot) {
+  if (!snapshot || (mgAtsSnapshot && Date.parse(snapshot.ats_at) < Date.parse(mgAtsSnapshot.ats_at))) return;
+  const newImport = snapshot.ats_at !== mgAtsSnapshot?.ats_at;
+  const newerCheck = Date.parse(snapshot.checked_at) > (Date.parse(mgAtsSnapshot?.checked_at) || 0);
+  mgAtsSnapshot = snapshot;
+  mgAtsTargets = new Map(snapshot.targets.map(target => [target.sku, target]));
+  if (newImport) mgFreshSalable.clear();
+  Object.entries(snapshot.salable ?? {}).forEach(([sku, value]) => {
+    if (typeof value !== "number" || !Number.isFinite(value) || (!newerCheck && mgFreshSalable.has(sku))) return;
+    mgSalable.set(sku, value);
+    mgFreshSalable.add(sku);
+  });
+}
+
+async function loadMgAtsSnapshot() {
+  const { data, error } = await requireClient().from("n41_magento_ats").select("ats_at,targets,salable,checked_at,orders_at").maybeSingle();
+  if (error) throw new Error(error.message);
+  useMgAtsSnapshot(data);
+}
+
+async function saveMgAtsSnapshot(atsAt, updates, removed) {
+  await loadMgAtsSnapshot();
+  const targets = new Map(mgAtsTargets);
+  const salable = { ...mgAtsSnapshot?.salable };
+  for (const target of updates) { targets.set(target.sku, target); delete salable[target.sku]; }
+  for (const sku of removed) { targets.delete(sku); delete salable[sku]; }
+  const { data, error } = await requireClient().from("n41_magento_ats")
+    .upsert({ ats_at: atsAt, targets: [...targets.values()], salable }, { onConflict: "user_id" })
+    .select("ats_at,targets,salable,checked_at,orders_at").single();
+  if (error) throw new Error(error.message);
+  useMgAtsSnapshot(data);
+}
 
 /**
  * Rows from the helper's catalogIndex. Newer helpers add name, price, date
  * and categories — then the app can filter and sort by itself (mgLocalSkus).
  */
 function mgIndexFromRows(rows) {
-  mgPackRevision++;
   mgGroupCatalogRecords = new Map();
   for (const row of rows ?? []) {
     if (row[1] !== "grouped" || typeof row[11] !== "string") continue;
@@ -126,13 +158,10 @@ async function loadMgIndex({ force = false } = {}) {
   if (mgIndexLoading && (!force || getBackgroundTask("mg-catalog-index"))) return mgIndexLoading;
   // Last time's answer first, if the page has none yet.
   restoreMgIndexCache();
-  mgCatalogSalableRun++;
-  mgFreshSalable.clear();
-  mgAtsCheck = { running: true, completed: 0, total: 0, problem: "" };
-  renderMgAvailControls();
   mgIndexLoading = (async () => {
     const task = startBackgroundTask({ key: "mg-catalog-index", title: "Checking Magento catalog availability", category: "inventory", toast: false });
     try {
+      const snapshot = loadMgAtsSnapshot().catch(err => { mgAtsCheck.problem = err.message; });
       const res = await callMagento("catalogIndex");
       mgIndex = mgIndexFromRows(res?.products);
       saveMgIndexCache(res?.products ?? []);
@@ -145,11 +174,12 @@ async function loadMgIndex({ force = false } = {}) {
         applyMgGroups(mgPane.draft);
       }
       if (mgFlaggedOnly) await loadMagentoProducts();
-      loadMgCatalogSalable();
+      await snapshot;
+      void refreshMgChangedOrderAts();
       task?.finish({ msg: `Magento catalog checked: ${mgIndex.size.toLocaleString()} products` });
     } catch (err) {
       mgIndexError = err.message || "Couldn't check availability.";
-      mgAtsCheck = { running: false, completed: 0, total: 0, problem: mgIndexError };
+      mgAtsCheck = { running: false, problem: mgIndexError };
       task?.finish({ msg: `Availability can't be checked: ${mgIndexError}`, type: "error" });
       // A filter by it can't work now — drop it rather than show nothing.
       if (mgAvailFilter) {
@@ -167,63 +197,49 @@ async function loadMgIndex({ force = false } = {}) {
   return mgIndexLoading;
 }
 
-/** Salable Qty for every unique Simple SKU, including disabled/zero-stock items, for ATS comparison. */
-async function loadMgCatalogSalable() {
-  const run = ++mgCatalogSalableRun;
-  const skus = [...mgIndex].filter(([sku, r]) => r.type !== "grouped" && !mgDuplicateSkus.has(sku)).map(([sku]) => sku);
-  const batches = [];
-  for (let i = 0; i < skus.length; i += MG_SALABLE_BATCH) batches.push(skus.slice(i, i + MG_SALABLE_BATCH));
-  let stopped = false;
-  let problemText = "";
-  let completed = 0;
-  mgFreshSalable.clear();
-  mgAtsCheck = { running: true, completed, total: skus.length, problem: "" };
-  const task = startBackgroundTask({ key: `mg-stock-check:${run}`, title: "Checking Magento salable quantities", category: "inventory", total: skus.length, toast: false });
-  const worker = async () => {
-    while (batches.length && !stopped && run === mgCatalogSalableRun) {
-      try {
-        const batch = batches.shift();
-        const { quantities, problem } = await callMagento("salableQty", { skus: batch });
-        if (run !== mgCatalogSalableRun) return;
-        completed += batch.length;
-        mgAtsCheck.completed = completed;
-        task?.update({ completed });
-        Object.entries(quantities).forEach(([sku, value]) => {
-          mgSalable.set(sku, value);
-          if (typeof value === "number" && Number.isFinite(value)) mgFreshSalable.add(sku);
-        });
-        if (problem) {
-          stopped = true;
-          problemText = problem;
-          warnMgSalable(problem);
-        }
-      } catch (err) {
-        problemText = err.message || "Stock quantities could not be checked.";
-        stopped = true; // Qty stands in
-      }
-      if (!mgAvailFilter && run === mgCatalogSalableRun) refreshMgAvailability();
+async function checkMgIndexedAts(skus, ordersAt = null) {
+  const atsAt = mgAtsSnapshot?.ats_at;
+  if (!atsAt) return;
+  const wanted = [...new Set(skus)].filter(sku => mgAtsTargets.has(sku));
+  const fresh = {};
+  for (let from = 0; from < wanted.length; from += MG_SALABLE_BATCH) {
+    const batch = wanted.slice(from, from + MG_SALABLE_BATCH);
+    const { quantities, problem } = await callMagento("salableQty", { skus: batch });
+    if (problem || batch.some(sku => !Number.isFinite(quantities[sku]))) {
+      throw new Error(problem || "Magento did not return ATS for every affected SKU.");
     }
-  };
-  await Promise.all(Array.from({ length: MG_SALABLE_CALLS }, worker));
-  if (run !== mgCatalogSalableRun || stopped) {
-    if (run === mgCatalogSalableRun) {
-      mgAtsCheck = { running: false, completed, total: skus.length, problem: problemText };
-      refreshMgAvailability();
-    }
-    task?.finish({ msg: stopped ? problemText : "Stock check replaced by a newer check", type: stopped ? "error" : "success" });
-    return;
+    Object.assign(fresh, quantities);
   }
-  mgAtsCheck.running = false;
-  task?.finish({ msg: `Magento salable quantities checked: ${completed.toLocaleString()} products` });
-  try {
-    localStorage.setItem(MG_SALABLE_CACHE_KEY, JSON.stringify([...mgSalable]));
-  } catch {
-    /* the next visit just reads them again */
-  }
-  // Filtered lists were picked before these came in.
+  if (mgAtsSnapshot?.ats_at !== atsAt || (!wanted.length && !ordersAt)) return;
+  const { error } = await requireClient().rpc("save_n41_magento_salable", {
+    p_ats_at: atsAt, p_values: fresh, p_orders_at: ordersAt,
+  });
+  if (error) throw new Error(error.message);
+  if (mgAtsSnapshot?.ats_at !== atsAt) return;
+  Object.entries(fresh).forEach(([sku, value]) => {
+    mgSalable.set(sku, value);
+    mgFreshSalable.add(sku);
+  });
+  mgAtsSnapshot = { ...mgAtsSnapshot, salable: { ...mgAtsSnapshot.salable, ...fresh },
+    checked_at: wanted.length ? new Date().toISOString() : mgAtsSnapshot.checked_at,
+    orders_at: ordersAt ?? mgAtsSnapshot.orders_at };
   forgetMgSkuList();
-  if (hasMgClientFilter()) loadMagentoProducts();
-  else refreshMgAvailability();
+  refreshMgAvailability();
+}
+
+async function refreshMgChangedOrderAts() {
+  if (!mgAtsSnapshot || mgAtsCheck.running) return;
+  mgAtsCheck = { running: true, problem: "" };
+  try {
+    const since = mgAtsSnapshot.orders_at ?? mgAtsSnapshot.ats_at;
+    const { skus, checkedThrough } = await callMagento("n41InventoryChangedOrders", { since });
+    await checkMgIndexedAts(skus, checkedThrough);
+  } catch (err) {
+    mgAtsCheck.problem = err.message || "Could not check ATS for changed Magento orders.";
+  } finally {
+    mgAtsCheck.running = false;
+    renderMgAvailControls();
+  }
 }
 
 function refreshMgAvailability() {
@@ -236,7 +252,6 @@ function refreshMgAvailability() {
 
 /** A product just loaded from Magento — the freshest word on it. */
 function absorbMgProduct(p) {
-  mgPackRevision++;
   if (p.type === "grouped" && p.childSkus) mgApiChildren.set(p.sku, p.childSkus);
   if (!mgIndex) return;
   const now = mgIndex.get(p.sku) ?? {};
@@ -367,62 +382,21 @@ function mgAvailability(sku) {
 // ── ATS: N41 garment units versus Magento prepack quantities ───────────────
 
 /** Magento's prepack is a ratio such as "3,2,1", not an option ID. */
-function mgPrepackSize(value) {
-  if (typeof value !== "string" && typeof value !== "number") return null;
-  const text = String(value).trim();
-  if (!/^\d+(?:\s*,\s*\d+)*$/.test(text)) return null;
-  const quantities = text.split(",").map(Number);
-  const total = quantities.reduce((sum, qty) => sum + qty, 0);
-  return quantities.every(Number.isSafeInteger) && Number.isSafeInteger(total) && total > 0 ? total : null;
-}
-
-let mgPackRevision = 0;
-let mgPackParentCache = null;
-function mgPackParents() {
-  if (mgPackParentCache?.index === mgIndex && mgPackParentCache?.groups === mgGroups && mgPackParentCache?.revision === mgPackRevision) return mgPackParentCache.parents;
-  const parents = new Map();
-  const add = (children, group) => children.forEach(sku => {
-    if (!parents.has(sku)) parents.set(sku, new Set());
-    parents.get(sku).add(group);
-  });
-  mgLiveGroups.forEach(add);
-  mgApiChildren.forEach(add);
-  mgPackParentCache = { index: mgIndex, groups: mgGroups, revision: mgPackRevision, parents };
-  return parents;
-}
-
-function mgProductPack(product, style) {
-  const own = mgPrepackSize(product.prepack ?? mgIndex?.get(product.sku)?.prepack);
-  if (own !== null) return { size: own, source: product.sku };
-  const parents = [...(mgPackParents().get(product.sku) ?? [])];
-  const sizes = parents.map(sku => ({ sku, size: mgPrepackSize(mgIndex?.get(sku)?.prepack) })).filter(parent => parent.size !== null);
-  if (new Set(sizes.map(p => p.size)).size > 1) {
-    return { size: null, ambiguous: true, source: parents.join(", ") };
-  }
-  if (sizes.length) return { size: sizes[0].size, source: sizes.map(parent => parent.sku).join(", ") };
-  return { size: /\bsocks?\b/i.test(style.category ?? "") ? 5 : 6, source: "the N41 category default" };
-}
-
 /** Missing data stays unknown; stock Qty never stands in for Magento ATS. */
 function mgAtsComparison(product) {
   if (product.type === "grouped") return { state: "not-applicable", message: "Grouped products have no ATS of their own." };
   if (mgDuplicateSkus.has(product.sku)) return { state: "unknown", message: "Duplicate SKU: compare the individual records in Magento." };
-  const style = mgProductStyles(product)[0];
-  const units = numOrNull(style?.ats);
-  if (units === null) return { state: "unknown", message: "Import N41 ATS for this style/color to compare quantities." };
-  const pack = mgProductPack(product, style);
-  if (!pack.size) return { state: pack.ambiguous ? "pack-ambiguous" : "pack-missing", message: pack.ambiguous
-    ? "Linked parents have conflicting or incomplete Prepack ratios. Check the Magento parent products."
-    : "Prepack ratio could not be determined." };
+  const target = mgAtsTargets.get(product.sku);
+  if (!target) return { state: "unknown", message: "No saved N41 ATS prepack target for this SKU." };
+  const { units, packSize, packs: expected } = target;
   const ats = mgSalable.get(product.sku);
   if (!mgFreshSalable.has(product.sku) || typeof ats !== "number" || !Number.isFinite(ats)) {
     return { state: "pending", message: "Waiting for a fresh Magento ATS (Salable Quantity)." };
   }
-  const expected = Math.max(0, Math.floor(units / pack.size));
   return {
     state: Math.abs(ats - expected) < 0.000001 ? "match" : "mismatch",
-    units, packSize: pack.size, expected, actual: ats,
-    message: `N41 ATS: ${units} units ÷ ${pack.size} per pack = ${expected} whole packs; Magento ATS: ${ats} packs. Prepack from ${pack.source}. Based on total units; size-level availability may further limit complete packs.`,
+    units, packSize, expected, actual: ats,
+    message: `Saved N41 ATS: ${units} units ÷ ${packSize} per pack = ${expected} whole packs. Magento ATS: ${ats} packs.`,
   };
 }
 
@@ -712,10 +686,11 @@ function renderMgAvailControls() {
   if (atsButton) {
     const count = mgIndex ? [...mgIndex].filter(([sku, p]) => mgAtsComparison({ ...p, sku }).state === "mismatch").length : null;
     atsButton.classList.toggle("active", mgAtsMismatchOnly);
-    atsButton.textContent = mgAtsCheck.running
-      ? `Checking ATS${mgAtsCheck.total ? ` (${mgAtsCheck.completed.toLocaleString()}/${mgAtsCheck.total.toLocaleString()})` : "…"}`
-      : count === null ? "ATS mismatches" : `ATS mismatches (${count.toLocaleString()})${mgAtsCheck.problem ? " · partial" : ""}`;
-    atsButton.title = mgAtsCheck.problem || "Compares freshly checked Magento Salable Quantity with N41 ATS in whole prepacks.";
+    const checked = [...mgAtsTargets.keys()].filter(sku => mgFreshSalable.has(sku)).length;
+    atsButton.textContent = count === null ? "ATS mismatches" : `ATS mismatches (${count.toLocaleString()})`;
+    atsButton.title = mgAtsCheck.problem || (mgAtsSnapshot?.checked_at
+      ? `${checked.toLocaleString()} of ${mgAtsTargets.size.toLocaleString()} indexed SKUs checked. Last Magento ATS update: ${new Date(mgAtsSnapshot.checked_at).toLocaleString()}`
+      : "Compares Magento Salable Quantity with the saved N41 ATS in whole prepacks.");
   }
   const noPictureButton = document.getElementById("mgAvailableNoPictureBtn");
   if (noPictureButton) {

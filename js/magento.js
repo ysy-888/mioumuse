@@ -101,7 +101,7 @@ let mgSalableWarned = false;
 let mgTableRenderWaiting = false;
 
 /** The helper version this app expects (HELPER_VERSION in supabase/functions/magento). */
-const MG_HELPER_VERSION = "2026-12-08.1";
+const MG_HELPER_VERSION = "2026-12-08.2";
 
 /** Per action, the last call's timing: { roundTripMs, totalMs, authMs, magentoCalls, magentoMs, slowest… }. */
 const mgTimings = {};
@@ -378,15 +378,13 @@ async function loadMagentoProducts() {
  * items have none. Not allowed or not there: the column stays blank, once said.
  */
 async function loadMgSalable(seq, items) {
-  const skus = items.filter(p => p.type !== "grouped").map(p => p.sku);
+  const skus = items.filter(p => p.type !== "grouped" && mgAtsTargets.has(p.sku) && !mgFreshSalable.has(p.sku)).map(p => p.sku);
   if (!skus.length) return;
   try {
-    const { quantities, problem } = await callMagento("salableQty", { skus });
+    await checkMgIndexedAts(skus);
     if (seq !== mgRequestSeq) return;
-    Object.entries(quantities).forEach(([sku, value]) => mgSalable.set(sku, value));
     renderMgProducts();
-    if (mgPane) renderMagentoPane();
-    if (problem) warnMgSalable(problem);
+    renderMgAvailControls();
   } catch {
     // The rest of the table is fine without it.
   }
@@ -425,18 +423,24 @@ async function enterMagentoView() {
   else if (mgSubview === "events") enterMgEvents(); // js/magento-events.js
   if (mgLoadedOnce) return;
   mgLoadedOnce = true;
-  await reloadMagento();
+  await reloadMagento({ refreshCatalog: false });
 }
 
 /** Everything again — the header's Refresh button, and after bulk changes. */
-async function reloadMagento() {
+async function reloadMagento({ refreshCatalog = true } = {}) {
   mgLoading = true;
   renderMgProducts();
   renderMgCategoriesTable();
   // The catalog in brief, for availability: started right away, alongside
   // everything else (last time's answer shows meanwhile).
   forgetMgSkuList();
-  const index = loadMgIndex({ force: true });
+  restoreMgIndexCache();
+  const index = !refreshCatalog && mgIndexIsFull()
+    ? loadMgAtsSnapshot().then(() => {
+      refreshMgAvailability();
+      void refreshMgChangedOrderAts();
+    }).catch(err => { mgAtsCheck.problem = err.message; renderMgAvailControls(); })
+    : loadMgIndex({ force: true });
   const ok = await loadMagentoBasics();
   if (!ok) {
     mgLoading = false;

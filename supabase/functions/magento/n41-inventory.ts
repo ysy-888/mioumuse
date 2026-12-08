@@ -1,6 +1,7 @@
 type RequestMagento = (path: string, init?: RequestInit) => Promise<any>;
 type StyleAts = { style_no: string; color: string; category?: string; n41_ats: number | null };
 type Target = { sku: string; packs: number };
+type SavedTarget = Target & { packSize: number; units: number; styleNo: string; color: string };
 
 function search(page: number, size: number, fields: string, filters: Array<[string, string, string]> = [], sort = "") {
   const params = new URLSearchParams({
@@ -47,8 +48,18 @@ function prepack(value: unknown): number | null {
   return Number.isSafeInteger(total) && total > 0 ? total : null;
 }
 
-export async function planN41Inventory(request: RequestMagento, styles: StyleAts[]) {
-  const products = await pages(request, "/products", productFields, [], "entity_id", 500);
+export async function planN41Inventory(request: RequestMagento, styles: StyleAts[], targeted = false) {
+  const products = [];
+  if (targeted) {
+    const names = [...new Set(styles.map(style => skuKey(style.style_no)))];
+    for (let i = 0; i < names.length; i += 10) {
+      const filters: Array<[string, string, string]> = names.slice(i, i + 10).flatMap(style =>
+        ["", "ST"].flatMap(suffix => [["sku", style + suffix, "eq"], ["sku", style + suffix + "-%", "like"]] as Array<[string, string, string]>));
+      products.push(...await pages(request, "/products", productFields, filters, "entity_id", 100));
+    }
+  } else {
+    products.push(...await pages(request, "/products", productFields, [], "entity_id", 500));
+  }
   const byStyle = new Map<string, StyleAts[]>();
   for (const style of styles) {
     const id = `${skuKey(style.style_no)}|${key(style.color)}`;
@@ -72,9 +83,10 @@ export async function planN41Inventory(request: RequestMagento, styles: StyleAts
       parentPacks.set(child, sizes);
     }
   }
-  const targets: Target[] = [];
+  const targets: SavedTarget[] = [];
   const skipped = { missingAts: 0, ambiguous: 0 };
-  for (const product of products) {
+  const catalog = [...new Map(products.map(p => [p.id, p])).values()];
+  for (const product of catalog) {
     if (product.type_id !== "simple") continue;
     const sku = skuKey(product.sku);
     const matches = new Set<StyleAts>();
@@ -96,9 +108,42 @@ export async function planN41Inventory(request: RequestMagento, styles: StyleAts
     const pack = ownPack ?? sizes?.values().next().value ?? (/\bsocks?\b/i.test(style.category ?? "") ? 5 : 6);
     const packs = Math.max(0, Math.floor(style.n41_ats / pack));
     if (!Number.isSafeInteger(packs)) { skipped.ambiguous++; continue; }
-    targets.push({ sku: product.sku, packs });
+    targets.push({ sku: product.sku, packs, packSize: pack, units: style.n41_ats, styleNo: style.style_no, color: style.color });
   }
   return { targets, skipped };
+}
+
+export async function updateN41InventoryPlan(request: RequestMagento, styles: StyleAts[], saved: SavedTarget[], changedStyles: Array<{ styleNo: string; color: string }>) {
+  if (!saved.length) return { ...await planN41Inventory(request, styles), removed: [] };
+  const styleKey = (style: string, color: string) => `${skuKey(style)}|${key(color)}`;
+  const byStyle = new Map(styles.map(row => [styleKey(row.style_no, row.color), row]));
+  const indexed = new Set(saved.map(row => styleKey(row.styleNo, row.color)));
+  const changed = new Set(changedStyles.map(row => styleKey(row.styleNo, row.color)));
+  const added = styles.filter(row => {
+    const id = styleKey(row.style_no, row.color);
+    return changed.has(id) && !indexed.has(id) && row.n41_ats !== null;
+  });
+  const plan = await planN41Inventory(request, added, true);
+  const removed = [];
+  for (const target of saved) {
+    const row = byStyle.get(styleKey(target.styleNo, target.color));
+    if (!row || row.n41_ats === target.units) continue;
+    if (row.n41_ats === null) { removed.push(target.sku); continue; }
+    const packs = Math.max(0, Math.floor(row.n41_ats / target.packSize));
+    plan.targets.push({ ...target, units: row.n41_ats, packs });
+  }
+  return { ...plan, removed };
+}
+
+export async function n41ChangedOrderSkus(request: RequestMagento, since: string) {
+  const from = new Date(since);
+  if (!Number.isFinite(from.getTime())) throw new Error("Invalid Magento order checkpoint.");
+  const until = new Date();
+  const format = (value: Date) => value.toISOString().slice(0, 19).replace("T", " ");
+  const orders = await pages(request, "/orders", "items[entity_id,items[sku]],total_count",
+    [["updated_at", format(from), "gte"]], "entity_id", 100);
+  return { skus: [...new Set(orders.flatMap(order => (order.items ?? []).map((item: any) => String(item.sku))))],
+    checkedThrough: until.toISOString() };
 }
 
 async function openPacks(request: RequestMagento) {

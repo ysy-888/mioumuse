@@ -85,7 +85,7 @@
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { planN41Inventory, syncN41InventoryBatch } from "./n41-inventory.ts";
+import { n41ChangedOrderSkus, syncN41InventoryBatch, updateN41InventoryPlan } from "./n41-inventory.ts";
 
 // The store's address only — anything from "/rest" on (pasted from an API
 // URL) is dropped, so "https://shop.com/rest/V1" still works.
@@ -94,7 +94,7 @@ import { planN41Inventory, syncN41InventoryBatch } from "./n41-inventory.ts";
  * copy running in Supabase is older than the app expects. Bump it (and
  * MG_HELPER_VERSION in js/magento.js) whenever this file changes.
  */
-const HELPER_VERSION = "2026-12-08.1";
+const HELPER_VERSION = "2026-12-08.2";
 
 /**
  * Where a request's time went: each Magento call is counted and timed, per
@@ -1984,7 +1984,7 @@ const actions: Record<string, (p: any) => Promise<unknown>> = {
     };
   },
 
-  async n41InventoryPlan({ atsAt, _n41Client }) {
+  async n41InventoryPlan({ atsAt, changedStyles, _n41Client }) {
     if (typeof atsAt !== "string" || !Number.isFinite(Date.parse(atsAt))) throw new UserError("Select a saved N41 ATS import.");
     const rows = [];
     for (let from = 0; ; from += 500) {
@@ -1995,7 +1995,13 @@ const actions: Record<string, (p: any) => Promise<unknown>> = {
       if (data.length < 500) break;
     }
     if (!rows.length) throw new UserError("No N41 ATS rows found for this import.");
-    return planN41Inventory(mg, rows);
+    const { data: snapshot, error } = await _n41Client.from("n41_magento_ats").select("targets").maybeSingle();
+    if (error) throw new Error(error.message);
+    return updateN41InventoryPlan(mg, rows, snapshot?.targets ?? [], changedStyles ?? []);
+  },
+
+  async n41InventoryChangedOrders({ since }) {
+    return n41ChangedOrderSkus(mg, since);
   },
 
   async n41InventoryBatch({ targets }) {

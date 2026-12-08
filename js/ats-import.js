@@ -76,23 +76,26 @@ async function readAtsFile(file) {
 async function saveAtsRows(rows, onProgress) {
   const plan = planAtsImport(rows);
   if (!plan.list.length) throw new Error("None of the ATS report's Style # + Colors are in the Styles database.");
+  const changedStyles = plan.list.filter(row => row.ats !== row.style.ats)
+    .map(({ styleNo, color }) => ({ styleNo, color }));
   const atsAt = await saveStyleAts(plan.list, onProgress);
   if (getCurrentAppView() === "magento" && typeof renderMgProducts === "function") renderMgProducts();
   if (getCurrentAppView() === "styles" && typeof applyStyleFilters === "function") applyStyleFilters({ keepShown: true });
   const skipped = plan.unmatched.length ? `, ${plan.unmatched.length.toLocaleString()} not in Styles skipped` : "";
   const summary = `ATS: ${plan.list.length.toLocaleString()} colours (${plan.changed.length.toLocaleString()} changed${skipped})`;
   try {
-    const result = await syncAtsToMagento(atsAt);
+    const result = await syncAtsToMagento(atsAt, changedStyles);
     return `${summary} · ${result}`;
   } catch (err) {
     throw new Error(`${summary} saved. Magento sync incomplete: ${err.message}`);
   }
 }
 
-async function syncAtsToMagento(atsAt) {
+async function syncAtsToMagento(atsAt, changedStyles) {
   setN41Message("Matching the saved N41 ATS report to Magento inventory…");
-  const { targets, skipped } = await callMagento("n41InventoryPlan", { atsAt });
+  const { targets, skipped, removed } = await callMagento("n41InventoryPlan", { atsAt, changedStyles });
   const errors = [];
+  const verified = new Set();
   let changed = 0;
   for (let from = 0; from < targets.length; from += 100) {
     setN41Message(`Syncing Magento inventory… ${from.toLocaleString()} of ${targets.length.toLocaleString()}`);
@@ -104,8 +107,14 @@ async function syncAtsToMagento(atsAt) {
         return;
       }
       changed += result.value.items.filter(item => item.changed).length;
+      result.value.items.forEach(item => verified.add(item.sku));
       errors.push(...result.value.errors);
     });
+  }
+  await saveMgAtsSnapshot(atsAt, targets.filter(target => verified.has(target.sku)), removed);
+  if (verified.size) {
+    setN41Message("Checking Magento Salable Qty for the affected SKUs…");
+    await checkMgIndexedAts([...verified]);
   }
   if (targets.length) void loadMgIndex({ force: true });
   if (errors.length) {
