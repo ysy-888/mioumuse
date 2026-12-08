@@ -17,6 +17,7 @@
 
 const ATS_HEADINGS = { style: ["style"], color: ["color"], oh: ["onhand", "oh"], wip: ["wip"], oo: ["onorder", "oo"], ats: ["ats"] };
 const ATS_FALLBACK = { style: "F", color: "G", oh: "K", wip: "L", oo: "M", ats: "N" };
+const ATS_SYNC_TASK = "n41-magento-inventory-sync";
 
 const atsKey = s => String(s ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 
@@ -74,6 +75,9 @@ async function readAtsFile(file) {
  * (planned now, so styles the Style Master just added match). A summary back.
  */
 async function saveAtsRows(rows, onProgress) {
+  if (getBackgroundTask(ATS_SYNC_TASK)) {
+    throw new Error("Magento is still syncing the previous ATS report. You can import this report after it finishes.");
+  }
   const plan = planAtsImport(rows);
   if (!plan.list.length) throw new Error("None of the ATS report's Style # + Colors are in the Styles database.");
   const changedStyles = plan.list.filter(row => row.ats !== row.style.ats)
@@ -83,22 +87,22 @@ async function saveAtsRows(rows, onProgress) {
   if (getCurrentAppView() === "styles" && typeof applyStyleFilters === "function") applyStyleFilters({ keepShown: true });
   const skipped = plan.unmatched.length ? `, ${plan.unmatched.length.toLocaleString()} not in Styles skipped` : "";
   const summary = `ATS: ${plan.list.length.toLocaleString()} colours (${plan.changed.length.toLocaleString()} changed${skipped})`;
-  try {
-    const result = await syncAtsToMagento(atsAt, changedStyles);
-    return `${summary} · ${result}`;
-  } catch (err) {
-    throw new Error(`${summary} saved. Magento sync incomplete: ${err.message}`);
-  }
+  const task = startBackgroundTask({ key: ATS_SYNC_TASK, title: "Syncing N41 ATS to Magento", category: "inventory" });
+  void syncAtsToMagento(atsAt, changedStyles, task).then(
+    msg => task.finish({ msg }),
+    err => task.finish({ msg: `N41 ATS saved. Magento sync incomplete: ${err.message}`, type: "error" }),
+  );
+  return summary;
 }
 
-async function syncAtsToMagento(atsAt, changedStyles) {
-  setN41Message("Matching the saved N41 ATS report to Magento inventory…");
+async function syncAtsToMagento(atsAt, changedStyles, task) {
+  task.update({ msg: "Matching the saved N41 ATS report to Magento inventory…" });
   const { targets, skipped, removed } = await callMagento("n41InventoryPlan", { atsAt, changedStyles });
+  task.update({ msg: "Syncing Magento inventory…", total: targets.length });
   const errors = [];
   const verified = new Set();
   let changed = 0;
   for (let from = 0; from < targets.length; from += 100) {
-    setN41Message(`Syncing Magento inventory… ${from.toLocaleString()} of ${targets.length.toLocaleString()}`);
     const batches = [targets.slice(from, from + 50), targets.slice(from + 50, from + 100)].filter(batch => batch.length);
     const results = await Promise.allSettled(batches.map(batch => callMagento("n41InventoryBatch", { targets: batch })));
     results.forEach((result, index) => {
@@ -110,10 +114,11 @@ async function syncAtsToMagento(atsAt, changedStyles) {
       result.value.items.forEach(item => verified.add(item.sku));
       errors.push(...result.value.errors);
     });
+    task.update({ completed: Math.min(from + 100, targets.length) });
   }
   await saveMgAtsSnapshot(atsAt, targets.filter(target => verified.has(target.sku)), removed);
   if (verified.size) {
-    setN41Message("Checking Magento Salable Qty for the affected SKUs…");
+    task.update({ msg: "Checking Magento Salable Qty for the affected SKUs…" });
     await checkMgIndexedAts([...verified]);
   }
   if (targets.length) void loadMgIndex({ force: true });
