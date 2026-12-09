@@ -854,6 +854,8 @@ async function renderStyleHistoryEntry(entry) {
 
   // Older entries carry only keys and values; the labels come from here.
   const labels = new Map([...STYLE_FIELD_BY_KEY.values()].map(f => [f.key, f.label]));
+  Object.entries({ oh: "OH", wip: "WIP", oo: "OO", ats: "N41 ATS", invQty: "Inv Qty" })
+    .forEach(([key, label]) => labels.set(key, label));
   changes.changed.forEach(c => c.diffs.forEach(d => { d.label = labels.get(d.key) ?? d.key; }));
 
   const searchSlot = setStyleImportHead(

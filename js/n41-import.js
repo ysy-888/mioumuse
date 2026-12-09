@@ -108,14 +108,14 @@ async function saveN41Rest(done) {
   renderN41Boxes();
   const steps = [
     ["po", data => saveN41PoLines(data, (n, total) => setN41Message(`Saving POs… ${Math.round((n / total) * 100)}%`))],
-    ["ats", data => saveAtsRows(data, (n, total) => setN41Message(`Saving ATS… ${n.toLocaleString()} of ${total.toLocaleString()}`))],
+    ["ats", (data, file) => saveAtsRows(data, (n, total) => setN41Message(`Saving ATS… ${n.toLocaleString()} of ${total.toLocaleString()}`), file.name)],
   ];
   for (const [kind, save] of steps) {
     const p = n41Picked[kind];
     if (!p?.data || p.error) continue;
     try {
       setN41Message(`Saving the ${N41_LABELS[kind]}…`);
-      done.push({ text: await save(p.data) });
+      done.push({ text: await save(p.data, p.file) });
       delete n41Picked[kind];
       renderN41Boxes();
     } catch (err) {

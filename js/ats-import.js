@@ -74,7 +74,7 @@ async function readAtsFile(file) {
  * Save the report's figures for the colours that are in the Styles database
  * (planned now, so styles the Style Master just added match). A summary back.
  */
-async function saveAtsRows(rows, onProgress) {
+async function saveAtsRows(rows, onProgress, fileName) {
   if (getBackgroundTask(ATS_SYNC_TASK)) {
     throw new Error("Magento is still syncing the previous ATS report. You can import this report after it finishes.");
   }
@@ -82,7 +82,23 @@ async function saveAtsRows(rows, onProgress) {
   if (!plan.list.length) throw new Error("None of the ATS report's Style # + Colors are in the Styles database.");
   const changedStyles = plan.list.filter(row => row.ats !== row.style.ats)
     .map(({ styleNo, color }) => ({ styleNo, color }));
+  const history = plan.changed.map(row => ({
+    style: { styleNo: row.styleNo, color: row.color, description: row.style.description },
+    diffs: ["oh", "wip", "oo", "ats", "invQty"].flatMap(key => {
+      if (!(key in row)) return [];
+      const from = key === "invQty" ? numOrNull(row.style[key]) : row.style[key] ?? null;
+      return from === row[key] ? [] : [{ key, from, to: row[key] }];
+    }),
+  })).filter(entry => entry.diffs.length);
   const atsAt = await saveStyleAts(plan.list, onProgress);
+  try {
+    await saveStyleImportRecord({
+      fileName: fileName ? `N41 ATS · ${fileName}` : "N41 ATS",
+      total: plan.rows, unchanged: plan.list.length - history.length, added: [], changed: history,
+    });
+  } catch (err) {
+    notify({ msg: `N41 ATS saved. Update history could not be recorded: ${err.message}`, type: "error", category: "inventory" });
+  }
   if (getCurrentAppView() === "magento" && typeof renderMgProducts === "function") renderMgProducts();
   if (getCurrentAppView() === "styles" && typeof applyStyleFilters === "function") applyStyleFilters({ keepShown: true });
   const skipped = plan.unmatched.length ? `, ${plan.unmatched.length.toLocaleString()} not in Styles skipped` : "";

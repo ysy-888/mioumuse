@@ -52,8 +52,10 @@ export async function planN41Inventory(request: RequestMagento, styles: StyleAts
   const products = [];
   if (targeted) {
     const names = [...new Set(styles.map(style => skuKey(style.style_no)))];
-    for (let i = 0; i < names.length; i += 10) {
-      const filters: Array<[string, string, string]> = names.slice(i, i + 10).flatMap(style =>
+    // Each style expands into four Magento filters. Keep the encoded URL
+    // below the store's request-line limit.
+    for (let i = 0; i < names.length; i += 2) {
+      const filters: Array<[string, string, string]> = names.slice(i, i + 2).flatMap(style =>
         ["", "ST"].flatMap(suffix => [["sku", style + suffix, "eq"], ["sku", style + suffix + "-%", "like"]] as Array<[string, string, string]>));
       products.push(...await pages(request, "/products", productFields, filters, "entity_id", 100));
     }
