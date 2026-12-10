@@ -186,7 +186,7 @@ what order. It opens on the table of the page you're on; the **Table** list
 switches to any other (Campaigns, Trade Shows, Banners, Styles, Need to
 Shoot, POs, Shoots, Magento Products, and a shoot's styles on the
 Photoshoots page — Style # · Color, Available, Sample, Type, Description, Notes;
-the grip, move buttons, number and photo always stay in front).
+the number, photo and Photocard columns always stay visible).
 
 - **Show columns**: tick or untick. The tick-box column (and on POs, the PO
   column) always stays first, and at least one other column has to.
@@ -1207,8 +1207,7 @@ together, and in a shoot move with their style group and are removed as one.
 colours (J4833ST + P4824ST in BLUE and in GREEN), and **a thin rounded light
 grey [ bracket in front of the Style #s joins each colour's pieces** (with the
 rose SET pill). In a shoot a group is always together, in a grey box with
-the same bracket: it has one grip and one set of move buttons (on its first
-row), and drags, moves and goes to the top or end as one. Styles of a group
+the same bracket. Styles of a group
 that had been split up in a shoot are pulled back together where the first
 one stood. The Need to Shoot and shoot PDFs show both the same way and
 keep each group on one page. A single style in one colour gets no box. If a
@@ -1409,13 +1408,9 @@ status and ⋮ menu, then one shaded strip with how many Colors, Outfits and Sty
 has (a set's pieces in one colour are one outfit; each Style # is one style whatever its colours, a set one) and how many are TOP / SHOW
 / PP / None — wrapping under when the pane is narrow (Calendar). Its notes
 are below. Its styles
-are numbered, in columns: photo, Style # (its Color beside it), Available
-(its IHD under the pill when it has one, read-only), Sample (the sample
-status dropdown), Type, Description and Notes — the PDF's order — header menu → **Table view** reorders or hides those. To change the order, drag
-a style by its grip (⋮⋮), or use the small buttons in front of its number:
-↑ / ↓ swap it with the one above or below, ⤒ / ⤓ send it to the top or the
-end of the list — a style group (a Style # in several colours, or a set in
-all its colours) has one grip and one set of buttons and moves as one.
+are numbered. The columns include photo, Style #, Color, Photocard, Available
+(with IHD when present), Sample Status, Type and Notes. Use **Table view** to
+arrange or hide the configurable columns.
 Click the **Available** heading to sort the shoot by Available month, then
 IHD (soonest first; click again for latest first), as Need to Shoot sorts.
 Groups stay whole — each goes by its soonest Available and IHD, and its
@@ -1425,7 +1420,7 @@ month, no IHD goes below the dated ones. The **Style**, **Sample** and
 Style # then colour (A–Z); TOP, SHOW, PP, then none; New Style, New Color,
 Recut, Reshoot, then none — a group by its best, ties by Style #. The sort is the shoot's new order (saved, and
 followed by the CSV and PDF); a ▲ / ▼ by the heading shows while the shoot is
-in that order, and goes once you move something by hand. Clicking a style's row opens its
+in that order. Clicking a style's row opens its
 style pane on the right (the shoot moves over to make room, dropping
 Available, then Description, then Notes, when it gets narrow). The new order is saved with the shoot (the CSV and
 PDF follow it). The ✕ takes a style (or its set) out of the shoot: it stays on
@@ -1499,22 +1494,19 @@ A set's pieces are still pulled together after that.
     highest status).
   - **By Style**: sets first, then everything else, each by Style # (D850
     before D1200) and colour.
-- **Photocard** is a manual checkbox for each Style # and Color in a shoot.
-  Use **Photocard → TRUE / FALSE** above the styles to show printed or unprinted rows.
-  **Print photocards PDF · Unchecked styles** in the shoot's ⋯ menu prints
-  unchecked styles in that shoot that have a model photo. Printing leaves the
-  checkboxes as they are.
-- **A shoot's ⋯ menu → Print photocards**: 3.5" × 5" cards for the shoot's
-  sets, four to a portrait letter page, with crop marks to cut along. Each
-  set piece with a model photo gets two cards, including other active colours
-  of the shoot's sets. The front uses the file numbered 4, then the fourth
-  photo, then the first available photo. The back is the logo with the set's
-  pieces in that colour under it
-  ("TOP: T6469ST", "BOTTOM: P6468ST", "SKIRT: …"), named from each piece's
-  category, and the colour. Pages go front, back, front, back: print
-  double-sided, **flip on long edge**, at **actual size** (no fit to page),
-  and each back lands behind its own front. Needs the model photo folder
-  linked.
+- **Photocard** tracks printing for each Style # and Color, including extra
+  PO colors shown by **Show All Sets**. The **TRUE** and **FALSE** buttons
+  filter the list to checked and unchecked rows. Extra rows are marked **PO**
+  and stay separate from the shoot's scheduled styles.
+- **A shoot's ⋯ menu → Print photocards** prints the displayed list.
+  **Print photocards PDF · Unchecked styles** prints its unchecked rows.
+  Both print two copies per row with a model photo, using photo #4, then the
+  fourth photo, then the first available photo. Opening the PDF print dialog
+  checks the rows included in the export. The browser does not tell the app
+  whether the PDF was saved or the dialog was canceled.
+- Photocards are 3⅓″ × 5″ (2:3), four per portrait Letter page. They meet at
+  the center cut line. Backs show the logo, the pieces and the color. Print
+  at **actual size**, double-sided with **flip on long edge**.
 - **A shoot's PDF report → photo pages**: after the list, every style's
   sample photo, big, in the list's order (whichever order was picked). Letter
   landscape, eight to a page in four columns of two, read down each column.

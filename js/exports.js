@@ -932,52 +932,17 @@ async function loadPhotocardImage(entry, readFile = getStyleImageFile) {
   }
 }
 
-/**
- * The shoot's set pieces as cards: [{ styleNo, color, name, entry, back: [{ name, styleNo }] }],
- * set by set in shoot order, pieces in PHOTOCARD_PIECE_ORDER, each `copies`
- * times. `entryOf(styleNo, color)` picks the photo (model photo #4, or the sample).
- */
-function buildPhotocards(shoot, { copies = PHOTOCARD_COPIES, entryOf = photocardPhotoEntry, uncheckedOnly = false } = {}) {
-  const cards = [];
-  const styles = shoot.styles ?? [];
-  const shootBlocks = uncheckedOnly
-    ? groupBySet(styles.filter(style => style.photocard !== true))
-    : groupBySet(styles).filter(block => styleSetKey(block[0].styleNo, block[0].color));
-  const shootSetColors = new Set(shootBlocks.map(([piece]) => styleSetKey(piece.styleNo, piece.color)));
-  const visitedSets = new Set();
-  const extraBlocks = new Map();
-  const setsForExtraColors = uncheckedOnly ? [] : shootBlocks;
-  setsForExtraColors.forEach(([piece]) => {
-    const set = styleFamilyKey(piece.styleNo);
-    if (visitedSets.has(set)) return;
-    visitedSets.add(set);
-    for (const styleNo of getStyleSetPieces(piece.styleNo)) {
-      for (const style of getStyleColors(styleNo)) {
-        if (!style.color.trim() || isCancelledStatus(style.status)) continue;
-        const key = styleSetKey(style.styleNo, style.color);
-        if (shootSetColors.has(key)) continue;
-        if (!extraBlocks.has(key)) extraBlocks.set(key, []);
-        extraBlocks.get(key).push(style);
-      }
-    }
+/** One card per displayed style and color, in display order, with two copies by default. */
+function buildPhotocards(styles, { copies = PHOTOCARD_COPIES, entryOf = photocardPhotoEntry } = {}) {
+  return styles.flatMap(style => {
+    const { styleNo, color } = style;
+    const back = withSetMates([style])
+      .map(piece => ({ name: photocardPieceName(piece.styleNo, piece.color), styleNo: piece.styleNo }))
+      .sort((a, b) => PHOTOCARD_PIECE_ORDER.indexOf(a.name) - PHOTOCARD_PIECE_ORDER.indexOf(b.name)
+        || a.styleNo.localeCompare(b.styleNo));
+    const card = { styleNo, color, entry: entryOf(styleNo, color), back };
+    return Array.from({ length: copies }, () => card);
   });
-
-  [...shootBlocks, ...extraBlocks.values()].forEach(block => {
-    const color = block[0].color;
-    const byOrder = (a, b) => PHOTOCARD_PIECE_ORDER.indexOf(a.name) - PHOTOCARD_PIECE_ORDER.indexOf(b.name) || a.styleNo.localeCompare(b.styleNo);
-    // The back lists the whole set in this colour, even a piece not in the shoot.
-    const back = withSetMates([block[0]])
-      .map(s => ({ name: photocardPieceName(s.styleNo, s.color), styleNo: s.styleNo }))
-      .sort(byOrder);
-    block
-      .map(s => ({ ...s, name: photocardPieceName(s.styleNo, s.color) }))
-      .sort(byOrder)
-      .forEach(piece => {
-        const entry = entryOf(piece.styleNo, piece.color);
-        for (let c = 0; c < copies; c++) cards.push({ styleNo: piece.styleNo, color, name: piece.name, entry, back });
-      });
-  });
-  return cards;
 }
 
 /** Each card's photo, loaded once (4 at a time): styleImageKey → object URL ("" if unreadable). */
@@ -996,6 +961,10 @@ async function loadPhotocardImages(cards, readFile) {
   return urls;
 }
 
+const PHOTOCARD_WIDTH_IN = 10 / 3;
+const PHOTOCARD_HEIGHT_IN = 5;
+const PHOTOCARD_CENTER_IN = 8.5 / 2;
+const PHOTOCARD_LEFT_IN = PHOTOCARD_CENTER_IN - PHOTOCARD_WIDTH_IN;
 const PHOTOCARD_CSS = `
   @page { size: letter portrait; margin: 0; }
   * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -1003,14 +972,11 @@ const PHOTOCARD_CSS = `
   body { font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif; color: #1a1a18; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .sheet { position: relative; width: 8.5in; height: 11in; overflow: hidden; break-after: page; page-break-after: always; }
   .sheet:last-child { break-after: auto; page-break-after: auto; }
-  /* Cards sit edge to edge, 2 × 2, centred: one cut between them. */
-  .card { position: absolute; width: 3.5in; height: 5in; overflow: hidden; }
-  .card.c0 { left: 0.75in; } .card.c1 { left: 4.25in; }
+  /* Both 2:3 cards meet at the center cut line. */
+  .card { position: absolute; width: ${PHOTOCARD_WIDTH_IN}in; height: ${PHOTOCARD_HEIGHT_IN}in; overflow: hidden; }
+  .card.c0 { right: 50%; } .card.c1 { left: 50%; }
   .card.r0 { top: 0.5in; } .card.r1 { top: 5.5in; }
-  /* The whole photo, never cropped: a model photo (2:3) is a little narrower
-     than the card (3.5 × 5), so it fills the height with thin white strips
-     at the sides. */
-  .card img.photo { display: block; width: 100%; height: 100%; object-fit: contain; object-position: center; }
+  .card img.photo { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center; }
   .card.back { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 0.3in; }
   .card.back img.logo { width: 2.3in; height: auto; margin-bottom: 0.32in; }
   .card.back .pieces { font-size: 13pt; line-height: 1.6; letter-spacing: 0.04em; }
@@ -1024,20 +990,18 @@ const PHOTOCARD_CSS = `
 
 /** Crop marks for one sheet: at each cut line, in the margins. */
 function photocardCropMarks() {
-  const xs = [0.75, 4.25, 7.75];
+  const xs = [PHOTOCARD_LEFT_IN, PHOTOCARD_CENTER_IN, PHOTOCARD_CENTER_IN + PHOTOCARD_WIDTH_IN];
   const ys = [0.5, 5.5, 10.5];
   const v = xs.flatMap(x => [0.1, 10.6].map(y => `<div class="mark v" style="left:${x}in;top:${y}in"></div>`));
-  const h = ys.flatMap(y => [0.2, 7.85].map(x => `<div class="mark h" style="left:${x}in;top:${y}in"></div>`));
+  const h = ys.flatMap(y => [PHOTOCARD_LEFT_IN - 0.55, xs[2] + 0.1].map(x => `<div class="mark h" style="left:${x}in;top:${y}in"></div>`));
   return v.concat(h).join("");
 }
 
 async function exportShootPhotocards(id, { uncheckedOnly = false } = {}) {
-  if (uncheckedOnly) {
-    try {
-      await photoshootWrites.get(id);
-    } catch {
-      return; // The checkbox handler reports the failed save.
-    }
+  try {
+    await photoshootWrites.get(id);
+  } catch {
+    return; // The edit handler reports the failed save.
   }
   const shoot = getPhotoshootById(id);
   if (!shoot) return;
@@ -1045,9 +1009,11 @@ async function exportShootPhotocards(id, { uncheckedOnly = false } = {}) {
     showIndicator("Link the model photo folder to print photocards", "error");
     return;
   }
-  const pieces = buildPhotocards(shoot, { uncheckedOnly });
+  const visible = filterShootPaneBlocks(shoot).flat(2);
+  const rows = uncheckedOnly ? visible.filter(style => !style.photocard) : visible;
+  const pieces = buildPhotocards(rows);
   if (!pieces.length) {
-    showIndicator(uncheckedOnly ? "No unchecked styles in this shoot" : "No sets in this shoot", "error");
+    showIndicator(uncheckedOnly ? "No unchecked styles in the displayed list" : "No styles in the displayed list", "error");
     return;
   }
 
@@ -1080,8 +1046,23 @@ async function exportShootPhotocards(id, { uncheckedOnly = false } = {}) {
   const fileTitle = `${shootFileBase(shoot)} Photocards${uncheckedOnly ? " - Unchecked" : ""}`;
   const html = `<!doctype html><html><head><meta charset="utf-8"><title>${escapeReportHtml(fileTitle)}</title><style>${PHOTOCARD_CSS}</style></head><body>${sheets.join("")}</body></html>`;
 
-  await printHtml(html, fileTitle);
-  setTimeout(() => urls.forEach(url => url && URL.revokeObjectURL(url)), 60 * 1000);
+  try {
+    await printHtml(html, fileTitle);
+  } catch {
+    showIndicator("Couldn't open the Photocard PDF print dialog.", "error");
+    return;
+  } finally {
+    setTimeout(() => urls.forEach(url => url && URL.revokeObjectURL(url)), 60 * 1000);
+  }
+
+  // Set backs may list other pieces. Only rows with a card front were exported.
+  const exportedKeys = new Set(cards.map(card => styleKey(card.styleNo, card.color)));
+  try {
+    const updated = await setPhotoshootPhotocards(id, rows.filter(row => exportedKeys.has(styleKey(row.styleNo, row.color))), true);
+    if (paneShootId === id) renderShootPane(updated);
+  } catch {
+    showIndicator("Photocard PDF opened, but the checkboxes couldn't be saved.", "error");
+  }
 }
 
 // ── POs ──────────────────────────────────────────────────────────────────────

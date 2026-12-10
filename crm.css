@@ -8602,27 +8602,18 @@ body:has(#stylePane:not([hidden])) #posTableWrap > .table-scroll-y { margin-righ
 
 /* Pane. */
 /* A shoot's styles: one grid for the column heads and every row, so the
-   columns line up — grip, move controls, row number, photo, then the style
+   columns line up — row number, photo, then the style
    columns in the Table view's order, followed by Remove.
    js/photoshoots.js (layoutShootColumns) sets --shoot-cols for the columns
    that show and fit; this is only the starting value. */
 .shoot-pane {
-  --shoot-cols: 12px 44px 24px 40px minmax(155px, 185px) minmax(170px, 250px) 84px 210px 108px minmax(140px, 1fr) 72px 24px;
+  --shoot-cols: 24px 40px minmax(155px, 185px) minmax(170px, 250px) 72px 84px 210px 108px minmax(140px, 1fr) 24px;
 }
 .shoot-style-list {
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
-.shoot-photocard-filter {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: fit-content;
-  margin-bottom: 8px;
-  font-size: 12px;
-}
-.shoot-photocard-filter select { width: auto; }
 .shoot-photocard { justify-self: center; }
 /* As wide as the columns need, no wider. */
 .shoot-style-list,
@@ -8733,6 +8724,17 @@ body:has(#stylePane:not([hidden])) #posTableWrap > .table-scroll-y { margin-righ
   font-size: 12px;
   color: #4b5563;
 }
+.shoot-pane-totals { display: contents; }
+.shoot-pane-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.shoot-pane-filters { font-size: 12px; }
+.shoot-sets-filter { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.shoot-row-set-option { color: var(--text-muted); }
+.shoot-row-set-option .shoot-style-num { font-size: 10px; }
 .shoot-pane-counts[hidden] { display: none; }
 /* Need to Shoot's: beside the filter buttons, a Total box then one per
    Available month — each the same strip as a shoot's, its name on top. */
@@ -8815,15 +8817,6 @@ body:has(#stylePane:not([hidden])) #posTableWrap > .table-scroll-y { margin-righ
 }
 .shoot-pane-notes[hidden] { display: none; }
 
-/* Order: a number, and a grip to drag the row somewhere else. */
-.shoot-style-grip {
-  display: inline-flex;
-  flex: 0 0 auto;
-  margin-right: -4px;
-  color: var(--border-strong);
-  cursor: grab;
-}
-.shoot-style-grip:hover { color: var(--text-muted); }
 .shoot-style-num {
   flex: 0 0 auto;
   min-width: 22px;
@@ -8833,21 +8826,6 @@ body:has(#stylePane:not([hidden])) #posTableWrap > .table-scroll-y { margin-righ
   font-variant-numeric: tabular-nums;
   text-align: right;
 }
-.shoot-style-row.is-dragging { opacity: 0.4; }
-/* Where it will land: a line above (or below the last) row. */
-.shoot-style-row.is-drop-before::before,
-.shoot-style-row.is-drop-after::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  height: 2px;
-  border-radius: 2px;
-  background: #6f93c9;
-}
-.shoot-style-row.is-drop-before::before { top: -5px; }
-.shoot-style-row.is-drop-after::after { bottom: -5px; }
-
 /* Form. */
 .shoot-form-card { width: 620px; }
 
@@ -10532,29 +10510,6 @@ body.row-drag-selecting { user-select: none; cursor: default; }
 .shoot-style-row { cursor: pointer; }
 .shoot-style-row:hover { border-color: var(--border-strong); }
 .shoot-style-row.is-pane-open { background: #e4edfb; border-color: #9fb8de; box-shadow: inset 3px 0 0 #6f93c9; }
-
-/* In front of the number, two by two: ↑ ⤒ over ↓ ⤓ — swap with the style
-   above / below, or send it to the top / the end. */
-.shoot-style-move {
-  display: grid;
-  grid-template-columns: 21px 21px;
-  gap: 2px;
-}
-.shoot-move-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 21px;
-  height: 18px;
-  padding: 0;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--surface);
-  color: var(--text-muted);
-  cursor: pointer;
-}
-.shoot-move-btn:hover:not(:disabled) { border-color: #9fb8de; background: #e4edfb; color: #2f5b94; }
-.shoot-move-btn:disabled { opacity: 0.3; cursor: default; }
 
 /* A style's pane open over the Photoshoots page: the shoot moves over to make room. */
 body:has(#stylePane:not([hidden])) .shoot-dock { margin-right: 540px; }

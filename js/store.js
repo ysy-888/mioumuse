@@ -2235,6 +2235,9 @@ function normalizePhotoshoot(raw) {
     notes: String(raw?.notes ?? ""),
     status: raw?.status === "complete" ? "complete" : "planned",
     completedAt: String(raw?.completedAt ?? ""),
+    photocardOptions: (Array.isArray(raw?.photocardOptions) ? raw.photocardOptions : [])
+      .filter(option => typeof option?.styleNo === "string" && option.styleNo.trim() && typeof option.color === "string")
+      .map(({ styleNo, color }) => ({ styleNo: styleNo.trim(), color: color.trim() })),
     styles: (Array.isArray(raw?.styles) ? raw.styles : [])
       .map(s => ({
         styleNo: String(s?.styleNo ?? "").trim(),
@@ -2261,6 +2264,7 @@ function photoshootRowToInput(row) {
     status: row.status,
     completedAt: row.completed_at,
     styles: row.styles,
+    photocardOptions: Array.isArray(row.styles) ? row.styles.find(item => Array.isArray(item?.photocardOptions))?.photocardOptions : [],
   };
 }
 
@@ -2274,7 +2278,8 @@ function photoshootToRow(shoot) {
     notes: shoot.notes,
     status: shoot.status,
     completed_at: shoot.completedAt || null,
-    styles: shoot.styles,
+    // Keep option checks in the existing JSONB column without adding shoot members.
+    styles: shoot.photocardOptions.length ? [...shoot.styles, { photocardOptions: shoot.photocardOptions }] : shoot.styles,
   };
 }
 
@@ -2364,22 +2369,34 @@ function savePhotoshootEdit(id, edit) {
 async function updatePhotoshoot(id, patch) {
   const shoot = await savePhotoshootEdit(id, current => {
     if (!Array.isArray(patch.styles)) return patch;
-    const printed = new Set(current.styles.filter(style => style.photocard).map(style => styleKey(style.styleNo, style.color)));
+    const printed = new Set([...current.styles.filter(style => style.photocard), ...current.photocardOptions]
+      .map(style => styleKey(style.styleNo, style.color)));
+    const members = new Set(patch.styles.map(style => styleKey(style.styleNo, style.color)));
     return {
       ...patch,
       styles: patch.styles.map(style => ({ ...style, photocard: printed.has(styleKey(style.styleNo, style.color)) })),
+      photocardOptions: current.photocardOptions.filter(option => !members.has(styleKey(option.styleNo, option.color))),
     };
   });
   await ensureOnShootList(shoot.styles, shoot.status === "planned");
   return shoot;
 }
 
-function setPhotoshootPhotocard(id, styleNo, color, printed) {
-  const key = styleKey(styleNo, color);
+function setPhotoshootPhotocards(id, rows, printed) {
+  const selected = new Map(rows.map(row => [styleKey(row.styleNo, row.color), row]));
   return savePhotoshootEdit(id, shoot => {
-    const target = shoot.styles.find(style => styleKey(style.styleNo, style.color) === key);
-    if (!target) throw new Error("This style is no longer in the photoshoot.");
-    return { styles: shoot.styles.map(style => style === target ? { ...style, photocard: printed } : style) };
+    const options = new Map(shoot.photocardOptions.map(option => [styleKey(option.styleNo, option.color), option]));
+    const styles = shoot.styles.map(style => {
+      const key = styleKey(style.styleNo, style.color);
+      if (!selected.delete(key)) return style;
+      return { ...style, photocard: printed };
+    });
+    for (const [key, { styleNo, color, setOption }] of selected) {
+      if (!setOption) continue;
+      if (printed) options.set(key, { styleNo, color });
+      else options.delete(key);
+    }
+    return { styles, photocardOptions: [...options.values()] };
   });
 }
 

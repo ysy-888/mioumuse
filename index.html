@@ -8,7 +8,7 @@
 <link rel="apple-touch-icon" href="favicon.png?v=2" />
 <!-- CodeMirror's own styles (before crm.css, which recolours it); its scripts load when Edit HTML is first opened (js/email.js). -->
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css" />
-<link rel="stylesheet" href="crm.css?v=20261210-photocard-status" />
+<link rel="stylesheet" href="crm.css?v=20261210-photocard-print-layout" />
 </head>
 <body>
 
@@ -1178,7 +1178,20 @@
             </div>
           </div>
           <!-- Styles, outfits (a set's pieces count once) and the sample statuses (js/photoshoots.js). -->
-          <div class="shoot-pane-counts" id="shootPaneCounts" hidden></div>
+          <div class="shoot-pane-counts" id="shootPaneCounts" hidden>
+            <span class="shoot-pane-totals" id="shootPaneTotals"></span>
+            <div class="shoot-pane-filters">
+              <div class="filter-btn-group" id="shootPhotocardFilters" role="group" aria-label="Photocard">
+                <span>Photocard</span>
+                <button type="button" class="filter-btn active" data-photocard="all" aria-pressed="true">All</button>
+                <button type="button" class="filter-btn" data-photocard="true" aria-pressed="false">TRUE</button>
+                <button type="button" class="filter-btn" data-photocard="false" aria-pressed="false">FALSE</button>
+              </div>
+              <label class="shoot-sets-filter"><input type="checkbox" class="row-select" id="shootShowAllSets"> Show All Sets</label>
+            </div>
+            <span class="shoot-count-divider" aria-hidden="true"></span>
+            <span class="shoot-sample-counts" id="shootPaneSampleCounts"></span>
+          </div>
         </div>
         <span class="shoot-pane-notes" id="shootPaneNotes" hidden></span>
       </div>
@@ -1188,14 +1201,6 @@
     </div>
     <div class="item-pane-body">
       <section class="item-pane-section shoot-styles-section">
-        <label class="shoot-photocard-filter">
-          Photocard
-          <select class="form-input" id="shootPhotocardFilter">
-            <option value="all">All</option>
-            <option value="true">TRUE</option>
-            <option value="false">FALSE</option>
-          </select>
-        </label>
         <!-- Column heads over the style rows (same grid as .shoot-style-row). -->
         <!-- Column heads: drawn in the Table view's order (js/photoshoots.js renderShootHead). -->
         <div class="shoot-style-head" id="shootPaneStylesHead"></div>
@@ -2524,7 +2529,7 @@
 <script src="js/util.js?v=20261207-1744"></script>
 <script src="js/notifications.js?v=20261207-1744"></script>
 <script src="js/dates.js?v=20261207-1744"></script>
-<script src="js/store.js?v=20261210-photocard-status"></script>
+<script src="js/store.js?v=20261210-photocard-export-checks"></script>
 <script src="js/tasks.js?v=20261207-1744"></script>
 <script src="js/app-shell.js?v=20261210-second-model-folder"></script>
 <script src="js/table-pager.js?v=20261207-1744"></script>
@@ -2541,7 +2546,7 @@
 <script src="js/styles.js?v=20261207-style-master"></script>
 <script src="js/style-images.js?v=20261210-second-model-folder"></script>
 <script src="js/sample-photos.js?v=20261210-second-model-folder"></script>
-<script src="js/photoshoots.js?v=20261210-photocard-status"></script>
+<script src="js/photoshoots.js?v=20261210-photocard-export-checks"></script>
 <script src="js/complete.js?v=20261207-1744"></script>
 <script src="js/photoshoot-form.js?v=20261207-1744"></script>
 <script src="js/purchase-orders.js?v=20261207-color-photo-badges"></script>
@@ -2560,7 +2565,7 @@
 <script src="js/trade-show-import.js?v=20261207-1744"></script>
 <script src="js/magento-groups.js?v=20261207-1744"></script>
 <script src="js/table-view.js?v=20261207-1744"></script>
-<script src="js/exports.js?v=20261210-photocard-status"></script>
+<script src="js/exports.js?v=20261210-photocard-export-checks"></script>
 <script src="js/copy-menu.js?v=20261207-1744"></script>
 <script src="js/row-quick-select.js?v=20261207-1744"></script>
 <script src="js/pane-dismiss.js?v=20261207-1744"></script>

@@ -18,6 +18,8 @@
  */
 
 let needReasonFilter = "all";   // "all" | a type (SHOOT_REASONS key)
+let shootPhotocardFilter = "all";
+let shootShowAllSets = false;
 let shootFilter = "all";        // "all" | "planned" | "complete"
 let needSelectedKeys = new Set();
 let filteredNeedRows = [];
@@ -1073,7 +1075,8 @@ function renderShootsTable() {
   const rows = getAllPhotoshoots().filter(s => {
     if (shootFilter !== "all" && s.status !== shootFilter) return false;
     if (!q) return true;
-    return shootItselfMatches(s, q) || s.styles.some(x => shootStyleMatches(x, q));
+    return shootItselfMatches(s, q) || s.styles.some(x => shootStyleMatches(x, q))
+      || (shootShowAllSets && [...getShootSetOptions(s).values()].flat().some(x => shootStyleMatches(x, q)));
   });
   // Planned: soonest first. Complete: most recent first.
   rows.sort((a, b) => (shootFilter === "complete" ? -1 : 1) * a.date.localeCompare(b.date));
@@ -1137,7 +1140,7 @@ function renderShootsTable() {
 //
 // A shoot's styles are rows on one grid, not a <table>, but the Table view
 // (js/table-view.js, "Photoshoots · A shoot's styles") still orders and hides
-// these columns. Before them, always: grip · ↑↓ ⤒⤓ · # · photo; after: remove.
+// these columns. The number, photo, Photocard and Remove columns stay visible.
 
 /**
  * The columns the Table view moves, with their displayed and minimum widths.
@@ -1151,10 +1154,11 @@ const SHOOT_VIEW_COLUMNS = [
   { col: "type", label: "Type", width: "108px", min: 108 },
   { col: "notes", label: "Notes", width: "minmax(140px, 1fr)", min: 140 },
 ];
-const SHOOT_LEAD_COLS = "12px 44px 24px 40px";
-const SHOOT_END_COLS = "72px 24px";
+const SHOOT_LEAD_COLS = "24px 40px";
+const SHOOT_END_COL = "24px";
+const SHOOT_PHOTOCARD_COLUMN = { col: "photocard", label: "Photocard", width: "72px" };
 /** Lead + end columns, the 12px gaps around them, and the group boxes' edges. */
-const SHOOT_FIXED_WIDTH = 12 + 44 + 24 + 40 + 72 + 24 + 6 * 12 + 24;
+const SHOOT_FIXED_WIDTH = 24 + 40 + 72 + 24 + 4 * 12 + 24;
 
 /** The columns showing now, in order (set by layoutShootColumns). */
 let shootPaneColumns = SHOOT_VIEW_COLUMNS.map(c => c.col);
@@ -1182,8 +1186,11 @@ function shootShownColumns() {
     }
   }
   const shown = view.order.filter(c => !drop.has(c));
-  // Something has to show the style.
-  return shown.length ? shown : ["style"];
+  if (!shown.length) shown.push("style");
+  const available = shown.indexOf("avail");
+  const sample = shown.indexOf("sample");
+  shown.splice(available >= 0 ? available : sample >= 0 ? sample : shown.length, 0, "photocard");
+  return shown;
 }
 
 /** Set the grid for the columns that show, and draw their heads. True when that changed. */
@@ -1191,17 +1198,18 @@ function layoutShootColumns() {
   const shown = shootShownColumns();
   const changed = shown.join() !== shootPaneColumns.join();
   shootPaneColumns = shown;
-  const byCol = new Map(SHOOT_VIEW_COLUMNS.map(c => [c.col, c]));
+  const byCol = new Map([...SHOOT_VIEW_COLUMNS, SHOOT_PHOTOCARD_COLUMN].map(c => [c.col, c]));
   // Let Color take the spare width when Notes is hidden.
   const flexColumn = shown.includes("notes") ? null : shown.includes("color") ? "color" : "style";
   const widths = shown.map(c => c === flexColumn ? `minmax(${byCol.get(c).min}px, 1fr)` : byCol.get(c).width);
   document.querySelector("#shootPane .shoot-styles-section")
-    ?.style.setProperty("--shoot-cols", [SHOOT_LEAD_COLS, ...widths, SHOOT_END_COLS].join(" "));
+    ?.style.setProperty("--shoot-cols", [SHOOT_LEAD_COLS, ...widths, SHOOT_END_COL].join(" "));
   const head = document.getElementById("shootPaneStylesHead");
   if (head) {
     const span = (text, className = "") => Object.assign(document.createElement("span"), { textContent: text, className });
     const shoot = paneShootId && getPhotoshootById(paneShootId);
     const headOf = c => {
+      if (c === "photocard") return span(byCol.get(c).label, "shoot-photocard");
       if (!SHOOT_SORTS[c] || !shoot) return span(byCol.get(c).label, `shoot-head-${c}`);
       // Available, Style, Sample and Type sort the shoot; the arrow shows when it's in that order.
       const dir = shootSortDir(shoot, c);
@@ -1217,9 +1225,9 @@ function layoutShootColumns() {
       return btn;
     };
     head.replaceChildren(
-      span(""), span(""), span(""), span(""),
+      span(""), span(""),
       ...shown.map(headOf),
-      span("Photocard", "shoot-photocard"), span(""),
+      span(""),
     );
   }
   return changed;
@@ -1335,13 +1343,50 @@ function createStyleCountTotals(items, { breakdown = false } = {}) {
   });
 }
 
-function renderShootCounts(shoot) {
+/** Other colors for each set, from New Style / New Color POs in its shoot PO months. */
+function getShootSetOptions(shoot) {
+  const monthsByPiece = new Map();
+  const shootSetColors = new Set();
+  for (const entry of shoot.styles) {
+    const pieces = getStyleSetPieces(entry.styleNo);
+    if (!pieces) continue;
+    shootSetColors.add(styleSetKey(entry.styleNo, entry.color));
+    const style = findStyle(entry.styleNo, entry.color);
+    // Match the month shown in POs (confirmed ETA, received date or tentative month).
+    const month = style?.ihdMonth || style?.newestPo?.month;
+    if (!month) continue;
+    for (const piece of pieces) {
+      if (!monthsByPiece.has(piece)) monthsByPiece.set(piece, new Set());
+      monthsByPiece.get(piece).add(month);
+    }
+  }
+
+  const options = new Map();
+  const printed = new Set((shoot.photocardOptions ?? []).map(option => styleKey(option.styleNo, option.color)));
+  const seen = new Set();
+  if (!monthsByPiece.size) return options;
+  for (const line of getAllPoLines()) {
+    if (line.kind !== "new" && line.kind !== "newColor") continue;
+    const piece = baseStyleNo(line.styleNo);
+    if (!line.color || !monthsByPiece.get(piece)?.has(line.month)) continue;
+    const style = findStyle(piece, line.color);
+    if (!style || poColorSkipsPhotos(style) || shootSetColors.has(styleSetKey(piece, style.color))) continue;
+    const key = styleKey(style.styleNo, style.color);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const family = styleFamilyKey(piece);
+    if (!options.has(family)) options.set(family, []);
+    options.get(family).push({ styleNo: style.styleNo, color: style.color, setOption: true, poKind: line.kind, photocard: printed.has(key) });
+  }
+  return options;
+}
+
+function renderShootCounts(styles, hasShootStyles) {
   const box = document.getElementById("shootPaneCounts");
   if (!box) return;
-  box.hidden = shoot.styles.length === 0;
-  const samples = document.createElement("span");
-  samples.className = "shoot-sample-counts";
-  samples.append(...countSampleStatuses(shoot.styles).map(({ key, label, count }) => {
+  box.hidden = !hasShootStyles;
+  document.getElementById("shootPaneTotals").replaceChildren(...createStyleCountTotals(styles));
+  document.getElementById("shootPaneSampleCounts").replaceChildren(...countSampleStatuses(styles).map(({ key, label, count }) => {
     const item = document.createElement("span");
     item.className = "shoot-sample-count";
     item.dataset.sample = key;
@@ -1349,11 +1394,6 @@ function renderShootCounts(shoot) {
     item.append(Object.assign(document.createElement("b"), { textContent: String(count) }), ` ${label}`);
     return item;
   }));
-  box.replaceChildren(
-    ...createStyleCountTotals(shoot.styles),
-    Object.assign(document.createElement("span"), { className: "shoot-count-divider" }),
-    samples,
-  );
 }
 
 function renderShootPane(shoot) {
@@ -1365,7 +1405,10 @@ function renderShootPane(shoot) {
     shoot.model,
     shoot.status === "complete" && shoot.completedAt ? `Completed ${formatShootDateMd(shoot.completedAt)}` : "",
   ].filter(Boolean).join(" · ");
-  renderShootCounts(shoot);
+  const blocks = getShootPaneBlocks(shoot);
+  renderShootCounts(blocks.flat(2), shoot.styles.length > 0);
+  const visible = filterShootPaneBlocks(shoot, blocks);
+  if (getCurrentAppView() === "photoshoots") setActiveSearchQuery(getShootSearchQuery());
   const notes = document.getElementById("shootPaneNotes");
   if (notes) {
     notes.textContent = shoot.notes;
@@ -1393,45 +1436,19 @@ function renderShootPane(shoot) {
     list.replaceChildren(Object.assign(document.createElement("div"), { className: "item-tasks-empty", textContent: "No styles yet — pick Photoshoot for them on Need to Shoot." }));
     return;
   }
-  // One block per style group: a style alone, or a Style # in several colours,
-  // or a set in all its colours — in one box, moved as one by its first row's
-  // grip and buttons. A set's pieces in one colour sit together inside it.
-  let blocks = getShootBlocks(shoot);
-  /** Each style's place in the whole shoot, so its # stays put while searching. */
-  const place = new Map(shoot.styles.map((s, i) => [s, i]));
-  // Searching: just the sets with a matching piece — the whole set, its
-  // pieces together. (A search naming only the shoot shows all of it.)
-  // Reordering waits until the search is cleared.
-  const q = getShootSearchQuery();
-  const searching = !!q && shoot.styles.some(s => shootStyleMatches(s, q));
-  if (getCurrentAppView() === "photoshoots") setActiveSearchQuery(q);
-  if (searching) {
-    blocks = blocks
-      .map(block => block.filter(set => set.some(s => shootStyleMatches(s, q))))
-      .filter(block => block.length);
-  }
-  const photocardFilter = document.getElementById("shootPhotocardFilter").value;
-  if (photocardFilter !== "all") {
-    const printed = photocardFilter === "true";
-    blocks = blocks.map(block => block
-      .map(set => set.filter(style => (style.photocard === true) === printed))
-      .filter(set => set.length))
-      .filter(block => block.length);
-  }
-  if (!blocks.length) {
+  const place = new Map(shoot.styles.map((style, i) => [style, i]));
+  if (!visible.length) {
     list.replaceChildren(Object.assign(document.createElement("div"), {
-      className: "item-tasks-empty", textContent: "No styles match the Photocard filter.",
+      className: "item-tasks-empty", textContent: shootShowAllSets && !shoot.styles.some(s => getStyleSetPieces(s.styleNo))
+        ? "No sets in this shoot."
+        : "No styles match the current filters.",
     }));
     return;
   }
-  const nodes = blocks.map((block, b) => {
+  const nodes = visible.map(block => {
     const grouped = block.flat().length > 1;
-    const sets = block.map((set, k) => {
-      const rows = set.map((s, i) => createShootStyleRow(shoot, s, place.get(s), b, blocks.length, {
-        inSet: set.length > 1,
-        lead: !searching && photocardFilter === "all" && k === 0 && i === 0,
-        grouped,
-      }));
+    const sets = block.map(set => {
+      const rows = set.map(style => createShootStyleRow(shoot, style, place.get(style), set.length > 1));
       if (rows.length === 1) return rows[0];
       const el = Object.assign(document.createElement("div"), { className: "shoot-set" });
       el.append(...rows);
@@ -1440,10 +1457,38 @@ function renderShootPane(shoot) {
     const el = grouped ? Object.assign(document.createElement("div"), { className: "shoot-family" }) : sets[0];
     if (grouped) el.append(...sets);
     el.classList.add("shoot-block");
-    el.dataset.block = String(b);
     return el;
   });
   list.replaceChildren(...nodes);
+}
+
+function getShootPaneBlocks(shoot) {
+  let blocks = getShootBlocks(shoot);
+  if (shootShowAllSets) {
+    const options = getShootSetOptions(shoot);
+    blocks = blocks.filter(([set]) => getStyleSetPieces(set[0].styleNo))
+      .map(block => [...block, ...groupBySet(options.get(styleFamilyKey(block[0][0].styleNo)) ?? [])]);
+  }
+  return blocks;
+}
+
+function filterShootPaneBlocks(shoot, blocks = getShootPaneBlocks(shoot)) {
+  const q = getShootSearchQuery();
+  const searching = !!q && (blocks.flat(2).some(s => shootStyleMatches(s, q))
+    || (shootShowAllSets && !shootItselfMatches(shoot, q)));
+  if (searching) {
+    blocks = blocks
+      .map(block => block.filter(set => set.some(s => shootStyleMatches(s, q))))
+      .filter(block => block.length);
+  }
+  if (shootPhotocardFilter !== "all") {
+    const printed = shootPhotocardFilter === "true";
+    blocks = blocks.map(block => block
+      .map(set => set.filter(style => (style.photocard === true) === printed))
+      .filter(set => set.length))
+      .filter(block => block.length);
+  }
+  return blocks;
 }
 
 /**
@@ -1471,61 +1516,20 @@ function getShootBlocks(shoot) {
   return blocks;
 }
 
-/**
- * One style's row. `index` is its place in the shoot, `block` its style
- * group's (of `blockCount`). `inSet` when it's one of a set's pieces (in one
- * colour); `lead` for the group's first row, which alone has the grip and
- * move buttons (the others leave their places empty, so columns line up);
- * `grouped` when the group has more than this one row.
- */
-function createShootStyleRow(shoot, s, index, block, blockCount, { inSet = false, lead = true, grouped = false } = {}) {
+/** One style or additional PO option in the displayed shoot list. */
+function createShootStyleRow(shoot, s, index, inSet) {
   const style = findStyle(s.styleNo, s.color);
   const row = document.createElement("div");
-  row.className = "shoot-style-row";
+  row.className = s.setOption ? "shoot-style-row shoot-row-set-option" : "shoot-style-row";
   // Right-clicking the style copies its number (js/copy-menu.js).
   row.dataset.styleNo = s.styleNo;
   row.dataset.color = s.color;
   if (paneStyle && paneStyle.styleNo === s.styleNo && paneStyle.color === s.color) row.classList.add("is-pane-open");
-  const together = grouped ? " — the group moves together" : "";
-  // The grip drags its block (the style, or its whole group) to another place.
-  const grip = document.createElement("span");
-  grip.className = "shoot-style-grip";
-  grip.title = `Drag to reorder${together}`;
-  grip.setAttribute("aria-hidden", "true");
-  grip.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="16" fill="currentColor" viewBox="0 0 12 16"><circle cx="3" cy="3" r="1.4"/><circle cx="9" cy="3" r="1.4"/><circle cx="3" cy="8" r="1.4"/><circle cx="9" cy="8" r="1.4"/><circle cx="3" cy="13" r="1.4"/><circle cx="9" cy="13" r="1.4"/></svg>';
-  grip.addEventListener("pointerdown", () => {
-    const el = row.closest(".shoot-block");
-    if (el) el.draggable = true;
+  const num = Object.assign(document.createElement("span"), {
+    className: "shoot-style-num", textContent: s.setOption ? "PO" : String(index + 1),
   });
-  const num = document.createElement("span");
-  num.className = "shoot-style-num";
-  num.textContent = String(index + 1);
-  // In front of the number, two by two: ↑ / ↓ swap its block with the one
-  // above / below; ⤒ / ⤓ send it to the top / the end of the list.
-  const move = document.createElement("span");
-  move.className = "shoot-style-move";
-  const first = block === 0;
-  const last = block === blockCount - 1;
-  [
-    ["up", "Move up", "M6 15l6-6 6 6", first, () => stepShootBlock(shoot.id, block, -1)],
-    ["top", "Move to the top", "M6 18l6-6 6 6M6 6h12", first, () => moveShootBlock(shoot.id, block, 0)],
-    ["down", "Move down", "M6 9l6 6 6-6", last, () => stepShootBlock(shoot.id, block, 1)],
-    ["end", "Move to the end", "M6 6l6 6 6-6M6 18h12", last, () => moveShootBlock(shoot.id, block, blockCount)],
-  ].forEach(([dir, label, path, disabled, act]) => {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.className = "shoot-move-btn";
-    b.dataset.dir = dir;
-    b.title = `${label}${together}`;
-    b.setAttribute("aria-label", `${label}: ${s.styleNo} ${s.color}`);
-    b.disabled = disabled;
-    b.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`;
-    b.addEventListener("click", act);
-    move.appendChild(b);
-  });
-  // Only the group's first row gets the grip and buttons; the rest keep the places empty.
-  if (lead) row.append(grip, move, num);
-  else row.append(document.createElement("span"), document.createElement("span"), num);
+  if (s.setOption) num.title = "Additional color from a PO";
+  row.appendChild(num);
   const thumb = createStyleThumb(s.styleNo, s.color);
   thumb.addEventListener("click", () => openStyleGallery(s.styleNo, s.color));
   const cell = (className, text = "") => {
@@ -1539,7 +1543,7 @@ function createShootStyleRow(shoot, s, index, block, blockCount, { inSet = false
   const name = cell("shoot-style-name");
   const no = document.createElement("strong");
   mountSearchHighlightedText(no, s.styleNo);
-  const col = createShootColorSelect(shoot, s) ?? document.createElement("span");
+  const col = (!s.setOption && createShootColorSelect(shoot, s)) || document.createElement("span");
   if (col.tagName === "SPAN") mountSearchHighlightedText(col, s.color);
   const color = cell("need-color-cell");
   color.append(createColorCountBadge(s.styleNo, s.color) ?? document.createElement("span"), col);
@@ -1564,7 +1568,8 @@ function createShootStyleRow(shoot, s, index, block, blockCount, { inSet = false
     // The type, from its PO.
     type: () => {
       const type = cell("shoot-style-type");
-      type.appendChild(createShootTypePill(s.styleNo, s.color));
+      if (s.setOption) type.innerHTML = shootTypePillHtml(PO_KIND_SHOOT_TYPE[s.poKind]);
+      else type.appendChild(createShootTypePill(s.styleNo, s.color));
       return type;
     },
     // The Available pill, and under it the IHD when there is one (read-only).
@@ -1587,29 +1592,31 @@ function createShootStyleRow(shoot, s, index, block, blockCount, { inSet = false
       return notes;
     },
   };
+  cells.photocard = () => {
+    const photocard = cell("shoot-photocard");
+    const checkbox = Object.assign(document.createElement("input"), {
+      type: "checkbox", className: "row-select", checked: s.photocard === true,
+    });
+    checkbox.setAttribute("aria-label", `Photocard printed for ${s.styleNo} ${s.color}`);
+    checkbox.addEventListener("change", async () => {
+      const printed = checkbox.checked;
+      checkbox.disabled = true;
+      try {
+        await setPhotoshootPhotocards(shoot.id, [s], printed);
+      } catch (err) {
+        showIndicator(err.message || "Couldn't save the Photocard status.", "error");
+      } finally {
+        if (paneShootId === shoot.id) renderShootPane(shoot);
+      }
+    });
+    photocard.appendChild(checkbox);
+    return photocard;
+  };
   shootPaneColumns.forEach(col => { if (cells[col]) row.appendChild(cells[col]()); });
 
-  const photocard = cell("shoot-photocard");
-  const checkbox = Object.assign(document.createElement("input"), {
-    type: "checkbox", className: "row-select", checked: s.photocard === true,
-  });
-  checkbox.setAttribute("aria-label", `Photocard printed for ${s.styleNo} ${s.color}`);
-  checkbox.addEventListener("change", async () => {
-    const printed = checkbox.checked;
-    checkbox.disabled = true;
-    try {
-      if (shootOrderPending?.id === shoot.id) await flushShootOrder();
-      await setPhotoshootPhotocard(shoot.id, s.styleNo, s.color, printed);
-    } catch (err) {
-      showIndicator(err.message || "Couldn't save the Photocard status.", "error");
-    } finally {
-      if (paneShootId === shoot.id) renderShootPane(shoot);
-    }
-  });
-  photocard.appendChild(checkbox);
-  row.appendChild(photocard);
-
   const end = cell("shoot-style-end");
+  row.appendChild(end);
+  if (s.setOption) return row;
   const remove = document.createElement("button");
   remove.type = "button";
   remove.className = "btn-close";
@@ -1621,77 +1628,10 @@ function createShootStyleRow(shoot, s, index, block, blockCount, { inSet = false
   remove.setAttribute("aria-label", `Remove ${s.styleNo} ${s.color} from this shoot`);
   remove.addEventListener("click", () => removeStyleFromShoot(shoot.id, s));
   end.appendChild(remove);
-  row.appendChild(end);
   return row;
 }
 
-// ── Reordering a shoot's styles ──────────────────────────────────────────────
-//
-// Drag a block by its grip — a style, or a set with all its pieces; a line
-// shows where it will go. The order is the shoot's own (its styles list),
-// saved as soon as it's dropped.
-
-let shootDragFrom = -1;
-
-function clearShootDropMarks(list) {
-  list.querySelectorAll(".is-drop-before, .is-drop-after, .is-dragging").forEach(el => el.classList.remove("is-drop-before", "is-drop-after", "is-dragging"));
-}
-
-/** Where a drop at clientY lands: the index of the block the dragged one ends up before. */
-function shootDropIndex(list, clientY) {
-  const blocks = [...list.querySelectorAll(".shoot-block")];
-  const at = blocks.findIndex(r => {
-    const box = r.getBoundingClientRect();
-    return clientY < box.top + box.height / 2;
-  });
-  return at < 0 ? blocks.length : at;
-}
-
-/**
- * The new order shows at once and is saved `delay` ms later — the arrow keys
- * wait for a pause, so a run of presses is one save. A failed save puts back
- * the order from before the first unsaved move.
- */
-let shootOrderPending = null; // { id, before, timer }
-
-function setShootOrder(shoot, styles, delay = 0) {
-  if (shootOrderPending && shootOrderPending.id !== shoot.id) flushShootOrder();
-  if (!shootOrderPending) shootOrderPending = { id: shoot.id, before: shoot.styles, timer: 0 };
-  shoot.styles = styles;
-  renderShootPane(shoot);
-  clearTimeout(shootOrderPending.timer);
-  shootOrderPending.timer = setTimeout(flushShootOrder, delay);
-}
-
-async function flushShootOrder() {
-  const pending = shootOrderPending;
-  if (!pending) return;
-  shootOrderPending = null;
-  clearTimeout(pending.timer);
-  const shoot = getPhotoshootById(pending.id);
-  if (!shoot) return;
-  try {
-    await updatePhotoshoot(shoot.id, { styles: shoot.styles });
-  } catch (err) {
-    shoot.styles = pending.before;
-    if (paneShootId === shoot.id) renderShootPane(shoot);
-    showIndicator(err.message || "Couldn't save the new order.", "error");
-  }
-}
-
-/** A dropped block: from its place to before block `to`. */
-function moveShootBlock(shootId, from, to) {
-  const shoot = getPhotoshootById(shootId);
-  if (!shoot || from < 0) return;
-  const before = shoot.styles;
-  const blocks = getShootBlocks(shoot);
-  const [moved] = blocks.splice(from, 1);
-  if (!moved) return;
-  blocks.splice(to > from ? to - 1 : to, 0, moved);
-  const styles = blocks.flat(2);
-  if (styles.every((s, i) => s === before[i])) return;
-  setShootOrder(shoot, styles);
-}
+// ── Sorting a shoot's styles ─────────────────────────────────────────────────
 
 /**
  * What each sortable heading sorts a list of a shoot's styles by: sort keys,
@@ -1753,79 +1693,25 @@ function sortedShootStyles(shoot, dir = 1, by = "avail") {
 }
 
 /** A sortable heading: sort the shoot by it — or the other way round when it already is. */
-function sortShootBy(shootId, by) {
+async function sortShootBy(shootId, by) {
   const shoot = getPhotoshootById(shootId);
   if (!shoot || shoot.styles.length < 2) return;
   const same = list => list.every((s, i) => s === shoot.styles[i]);
   const asc = sortedShootStyles(shoot, 1, by);
   const styles = same(asc) ? sortedShootStyles(shoot, -1, by) : asc;
   if (same(styles)) return;
-  setShootOrder(shoot, styles);
+  try {
+    await updatePhotoshoot(shootId, { styles });
+    if (paneShootId === shootId) renderShootPane(shoot);
+  } catch (err) {
+    showIndicator(err.message || "Couldn't save the sort order.", "error");
+  }
 }
 
 /** Whether the shoot is in a heading's order: 1 that way, -1 the other way round, 0 neither. */
 function shootSortDir(shoot, by) {
   const same = list => list.every((s, i) => s === shoot.styles[i]);
   return shoot.styles.length < 2 ? 0 : same(sortedShootStyles(shoot, 1, by)) ? 1 : same(sortedShootStyles(shoot, -1, by)) ? -1 : 0;
-}
-
-/** A row's ↑ / ↓ buttons: swap its block with the one above / below. */
-function stepShootBlock(shootId, index, delta) {
-  const shoot = getPhotoshootById(shootId);
-  if (!shoot) return;
-  const blocks = getShootBlocks(shoot);
-  const j = index + delta;
-  if (j < 0 || j >= blocks.length) return;
-  [blocks[index], blocks[j]] = [blocks[j], blocks[index]];
-  setShootOrder(shoot, blocks.flat(2), 600);
-}
-
-function initShootStyleReorder() {
-  const list = document.getElementById("shootPaneStyles");
-  if (!list) return;
-  list.addEventListener("dragstart", e => {
-    const block = e.target.closest?.(".shoot-block");
-    if (!block?.draggable) { e.preventDefault(); return; }
-    shootDragFrom = Number(block.dataset.block);
-    e.dataTransfer.effectAllowed = "move";
-    e.dataTransfer.setData("text/plain", block.querySelector("[data-style-no]")?.dataset.styleNo ?? block.dataset.styleNo ?? "");
-    requestAnimationFrame(() => block.classList.add("is-dragging"));
-  });
-  list.addEventListener("dragover", e => {
-    if (shootDragFrom < 0) return;
-    e.preventDefault();
-    e.dataTransfer.dropEffect = "move";
-    const blocks = [...list.querySelectorAll(".shoot-block")];
-    const to = shootDropIndex(list, e.clientY);
-    blocks.forEach(r => r.classList.remove("is-drop-before", "is-drop-after"));
-    if (to < blocks.length) blocks[to].classList.add("is-drop-before");
-    else blocks[blocks.length - 1]?.classList.add("is-drop-after");
-  });
-  list.addEventListener("drop", e => {
-    if (shootDragFrom < 0) return;
-    e.preventDefault();
-    const from = shootDragFrom;
-    const to = shootDropIndex(list, e.clientY);
-    shootDragFrom = -1;
-    clearShootDropMarks(list);
-    if (paneShootId) moveShootBlock(paneShootId, from, to);
-  });
-  list.addEventListener("dragend", e => {
-    shootDragFrom = -1;
-    clearShootDropMarks(list);
-    const block = e.target.closest?.(".shoot-block");
-    if (block) block.draggable = false;
-  });
-  // Click a row (not its buttons, photo, IHD or notes): that style's pane on the right.
-  list.addEventListener("click", e => {
-    const row = e.target.closest(".shoot-style-row");
-    if (!row || e.target.closest("button, input, a, .style-thumb, .cell-date, .shoot-style-grip")) return;
-    openStylePane(row.dataset.styleNo, row.dataset.color);
-  });
-  // A grip pressed but not dragged: the block stops being draggable again.
-  document.addEventListener("pointerup", () => {
-    if (shootDragFrom < 0) list.querySelectorAll(".shoot-block[draggable='true']").forEach(r => { r.draggable = false; });
-  });
 }
 
 // ── Docking ──────────────────────────────────────────────────────────────────
@@ -1873,9 +1759,6 @@ function openShootPane(id) {
   closeStylePane();
   setShootPaneDocked(getCurrentAppView() === "photoshoots");
   const changed = paneShootId !== shoot.id;
-  if (changed) {
-    flushShootOrder(); // a waiting ↑ / ↓ save for the shoot being left
-  }
   paneShootId = shoot.id;
   renderShootPane(shoot);
   closeShootPaneMenu();
@@ -2143,10 +2026,27 @@ function initPhotoshoots() {
     // Docked, it's the page itself — Esc doesn't close it.
     if (!isShootPaneDocked()) closeShootPane();
   });
-  document.getElementById("shootPhotocardFilter").addEventListener("change", () => {
+  const photocardButtons = document.querySelectorAll("#shootPhotocardFilters [data-photocard]");
+  photocardButtons.forEach(button => button.addEventListener("click", () => {
+    shootPhotocardFilter = button.dataset.photocard;
+    photocardButtons.forEach(option => {
+      const active = option === button;
+      option.classList.toggle("active", active);
+      option.setAttribute("aria-pressed", String(active));
+    });
+    const shoot = getPhotoshootById(paneShootId);
+    if (shoot) renderShootPane(shoot);
+  }));
+  document.getElementById("shootShowAllSets").addEventListener("change", event => {
+    shootShowAllSets = event.target.checked;
+    if (getCurrentAppView() === "photoshoots") renderShootsTable();
     const shoot = getPhotoshootById(paneShootId);
     if (shoot) renderShootPane(shoot);
   });
-  initShootStyleReorder();
+  document.getElementById("shootPaneStyles")?.addEventListener("click", event => {
+    const row = event.target.closest(".shoot-style-row");
+    if (!row || event.target.closest("button, input, select, a, .style-thumb, .cell-date")) return;
+    openStylePane(row.dataset.styleNo, row.dataset.color);
+  });
   initShootColumnFit();
 }
