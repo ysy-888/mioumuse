@@ -183,19 +183,29 @@ function styleSearchText(s) {
  * not counted) — beside the Color on Photoshoots, Need to Shoot and the style
  * pane. null when it comes in one colour (or none).
  */
-function createColorCountBadge(styleNo) {
+function createColorCountBadge(styleNo, color) {
   const all = getStyleColors(styleNo);
   const count = getLiveColorCount(styleNo);
   if (count < 2) return null;
   const cancelled = all.length - count;
   const badge = document.createElement("span");
-  const missingPhotos = typeof hasMissingColorPhotos === "function" && hasMissingColorPhotos(styleNo);
+  const missingPhotos = isMissingColorPhoto(styleNo, color);
   badge.className = missingPhotos ? "color-count is-missing-photos" : "color-count";
   badge.textContent = String(count);
   badge.title = `${count} colour${count === 1 ? "" : "s"}${cancelled ? ` (${cancelled} Cancelled on N41 not counted)` : ""}`;
-  if (missingPhotos) badge.title += " · Some colors are missing model photos";
+  if (missingPhotos) badge.title += " · This color is missing model photos";
   badge.setAttribute("aria-label", badge.title);
   return badge;
+}
+
+function mountStyleColorCell(td, styleNo, color) {
+  const wrap = document.createElement("div");
+  wrap.className = "need-color-cell";
+  const text = document.createElement("span");
+  mountSearchHighlightedText(text, color);
+  wrap.append(createColorCountBadge(styleNo, color) ?? document.createElement("span"), text);
+  td.title = color;
+  td.append(wrap);
 }
 
 /** Statuses the No photos button leaves out (CANCEL also covers CANCELLED…). */
@@ -377,7 +387,7 @@ function createStyleStatusPill(status) {
  * listed, or already done); Photoshoot / CG when it is — and beside them the
  * date it's scheduled for or was shot.
  */
-function createStyleShootCell(style, { suggested = false, editSample = false, sample = true, cgActions = false } = {}) {
+function createStyleShootCell(style, { suggested = false, editSample = false, sample = true } = {}) {
   const wrap = document.createElement("span");
   wrap.className = "style-shoot-cell";
   // Need to Shoot has its own Sample column, so leaves it out here.
@@ -400,13 +410,6 @@ function createStyleShootCell(style, { suggested = false, editSample = false, sa
     wrap.replaceChildren(createShootPicker(style.styleNo, style.color, onDone, { suggested }));
     if (["scheduled", "shot", "generated"].includes(status?.tone)) {
       wrap.appendChild(createShootStatusBadge(style.styleNo, style.color, { compact: true }));
-    }
-    const showCgAction = cgActions && status?.method === "cg" && status.tone !== "shot";
-    wrap.classList.toggle("has-cg-action", showCgAction);
-    if (showCgAction) {
-      const action = createCgProductionButton(style.styleNo, style.color, status.tone === "generated", onDone);
-      action.classList.add("cg-production-action");
-      wrap.appendChild(action);
     }
     addSample(wrap, style);
   };
@@ -655,6 +658,7 @@ function renderStylesTable() {
       td.dataset.col = col;
       if (col === "select") td.appendChild(createStyleCheckbox(style));
       else if (col === "image") td.appendChild(createStyleThumb(style.styleNo, style.color));
+      else if (col === "color") mountStyleColorCell(td, style.styleNo, style.color);
       else if (col === "shoot") td.appendChild(createStyleShootCell(style));
       else if (col === "notes") td.appendChild(createStyleNotesInput(style, { onSaved: refreshStylePaneSummary }));
       else if (col === "status") td.appendChild(createStyleStatusPill(style.status));

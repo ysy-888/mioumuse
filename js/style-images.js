@@ -1,5 +1,5 @@
 /**
- * Style photos, read straight from a folder on the network.
+ * Style photos, read from Z:\E-COMM PHOTOS\STYLES, under one folder per Style #.
  *
  * The app is a website, so it can't open \\server\folder by path. Instead,
  * Chrome and Edge let a page read a folder the user picks (the File System
@@ -24,6 +24,8 @@
  */
 
 const STYLE_IMAGE_EXTENSIONS = ["jpg", "jpeg", "png", "webp", "gif"];
+const STYLE_IMAGE_FOLDER = "STYLES";
+const STYLE_IMAGE_LOCATION = "Z:\\E-COMM PHOTOS\\STYLES";
 const STYLE_IMAGE_DB = "mioumuse-style-images";
 const STYLE_THUMB_PX = 96;
 /** Folders (any level, matched in upper case) that never hold style photos — raw shoots,
@@ -35,13 +37,15 @@ function isSkippedImageFolder(name) {
   return STYLE_IMAGE_SKIP_FOLDERS.includes(String(name).trim().toUpperCase());
 }
 
-/** Folder state: "unsupported" | "none" | "needs-permission" | "scanning" | "ready". */
-let styleImageState = typeof window.showDirectoryPicker === "function" ? "none" : "unsupported";
-let styleImageRoot = null;
-/** "STYLE|COLOR" (normalised) → [{ num, path: [..dirs, file] }], sorted by num. */
+const styleImageFolders = [
+  { label: "Image Folder", rootKey: "root", indexKey: "index", pickerId: "style-images", structured: true },
+  { label: "Second Model Photo Folder", rootKey: "secondRoot", indexKey: "secondIndex", pickerId: "style-images-second", structured: false },
+].map(folder => ({
+  ...folder, root: null, entries: null, scannedAt: "", state: "none", progress: 0,
+}));
+const styleImageFoldersSupported = typeof window.showDirectoryPicker === "function";
+/** "STYLE|COLOR" → ordered photos with a folder slot and a path within it. */
 let styleImageIndex = new Map();
-let styleImageMeta = { folderName: "", fileCount: 0, scannedAt: "" };
-let styleImageScanProgress = 0;
 
 // ── Name matching ────────────────────────────────────────────────────────────
 
@@ -59,7 +63,7 @@ function styleImageKey(styleNo, color) {
  * The style is normally the first word; when the Styles database knows a
  * style with spaces in it, the longer match wins.
  */
-function parseStyleImageName(fileName) {
+function parseStyleImageName(fileName, styleFolder) {
   const m = /^(.*)\.([a-z0-9]+)$/i.exec(fileName);
   if (!m || !STYLE_IMAGE_EXTENSIONS.includes(m[2].toLowerCase())) return null;
   // A reshoot: "RESHOOT" anywhere in the name — "BLACK 1 - RESHOOT",
@@ -79,6 +83,21 @@ function parseStyleImageName(fileName) {
     name = name.replace(/\s-\s*$/, " ").replace(/\s+-(?=\s|$)/g, " ");
   }
   const tokens = name.trim().split(/\s+/);
+  if (styleFolder) {
+    const styleTokens = styleFolder.trim().split(/\s+/);
+    const prefix = tokens.slice(0, styleTokens.length).join(" ").toUpperCase();
+    if (prefix !== styleTokens.join(" ").toUpperCase()) return null;
+    const colorTokens = tokens.slice(styleTokens.length);
+    if (colorTokens.length === 0) return null;
+    const num = colorTokens.length > 1 && /^\d+$/.test(colorTokens.at(-1)) ? Number(colorTokens.pop()) : 0;
+    return {
+      style: styleTokens.join(" "),
+      color: colorTokens.join(" "),
+      num,
+      ...(reshoot ? { reshoot, copy } : {}),
+    };
+  }
+
   let num = 0;
   if (tokens.length >= 3 && /^\d+$/.test(tokens[tokens.length - 1])) num = Number(tokens.pop());
   if (tokens.length < 2) return null;
@@ -100,19 +119,31 @@ function parseStyleImageName(fileName) {
  * the last scan's list in hand (a network folder can take minutes).
  */
 function arePhotosKnown() {
-  return styleImageState === "ready" || (styleImageState === "scanning" && styleImageIndex.size > 0);
+  const linked = styleImageFolders.filter(folder => folder.root);
+  return linked.length > 0 && linked.every(folder =>
+    folder.entries !== null && (folder.state === "ready" || folder.state === "scanning"));
+}
+
+function canReadModelPhotos() {
+  return styleImageFolders.some(folder => folder.state === "ready" || folder.state === "scanning");
+}
+
+function modelPhotosNeedPermission() {
+  return !canReadModelPhotos() && styleImageFolders.some(folder => folder.state === "needs-permission");
+}
+
+async function isLinkedModelPhotoFolder(handle) {
+  const matches = await Promise.all(styleImageFolders.map(folder => folder.root && handle.isSameEntry(folder.root)));
+  return matches.some(Boolean);
 }
 
 function hasStyleImages(styleNo, color) {
-  return styleImageState === "ready" || styleImageState === "scanning"
-    ? (styleImageIndex.get(styleImageKey(styleNo, color))?.length ?? 0) > 0
-    : false;
+  return getStyleImageEntries(styleNo, color).length > 0;
 }
 
-/** Whether a known model photo index is missing any counted colour. */
-function hasMissingColorPhotos(styleNo) {
-  return arePhotosKnown() && getStyleColors(styleNo).some(style =>
-    !isCancelledStatus(style.status) && !hasStyleImages(style.styleNo, style.color));
+/** Whether the model photo index is known and has no photos for this colour. */
+function isMissingColorPhoto(styleNo, color) {
+  return arePhotosKnown() && !hasStyleImages(styleNo, color);
 }
 
 function getStyleImageEntries(styleNo, color) {
@@ -162,27 +193,31 @@ async function idbSet(key, value) {
 
 // ── Scanning ─────────────────────────────────────────────────────────────────
 
-/** Walk the folder and its subfolders, listing image names only. */
-async function scanStyleImageFolder(root) {
+function parseModelPhotoPath(path, structured) {
+  const name = path.at(-1);
+  const inStyleFolder = path.length > 1 ? parseStyleImageName(name, path[0]) : null;
+  return inStyleFolder ?? (structured ? null : parseStyleImageName(name));
+}
+
+/** Walk a linked folder, listing image names without opening the files. */
+async function scanStyleImageFolder(folder, task) {
   const entries = [];
-  let seen = 0;
   async function walk(dir, path) {
     for await (const [name, handle] of dir.entries()) {
+      const entryPath = [...path, name];
       if (handle.kind === "directory") {
-        if (!isSkippedImageFolder(name)) await walk(handle, [...path, name]);
+        if (!isSkippedImageFolder(name)) await walk(handle, entryPath);
       } else {
-        seen += 1;
-        if (seen % 250 === 0) {
-          styleImageScanProgress = seen;
-          getBackgroundTask("style-image-scan")?.update({ msg: `Scanning model photo folder: ${seen.toLocaleString()} files checked` });
+        folder.progress += 1;
+        if (folder.progress % 250 === 0) {
+          task?.update({ msg: `Scanning ${folder.root.name}: ${folder.progress.toLocaleString()} files checked` });
           renderStyleImageStatus();
         }
-        const parsed = parseStyleImageName(name);
-        if (parsed) entries.push({ ...parsed, path: [...path, name] });
+        if (parseModelPhotoPath(entryPath, folder.structured)) entries.push({ path: entryPath });
       }
     }
   }
-  await walk(root, []);
+  await walk(folder.root, []);
   return entries;
 }
 
@@ -210,120 +245,129 @@ function resolveImageColor(style, color, num) {
  */
 function buildStyleImageIndex(entries) {
   const index = new Map();
-  entries.forEach(cached => {
-    // A list cached before those folders were skipped.
-    if (cached.path.slice(0, -1).some(isSkippedImageFolder)) return;
-    // Read the name again: a list cached by an older version didn't know RESHOOT.
-    const e = { ...(parseStyleImageName(cached.path[cached.path.length - 1]) ?? cached), path: cached.path };
-    const { color, num } = resolveImageColor(e.style, e.color, e.num);
-    const key = styleImageKey(e.style, color);
+  entries.forEach(({ path, slot }) => {
+    if (path.slice(0, -1).some(isSkippedImageFolder)) return;
+    const parsed = parseModelPhotoPath(path, styleImageFolders[slot].structured);
+    if (!parsed) return;
+    const { color, num } = resolveImageColor(parsed.style, parsed.color, parsed.num);
+    const key = styleImageKey(parsed.style, color);
     if (!index.has(key)) index.set(key, []);
-    index.get(key).push({ num, path: e.path, ...(e.reshoot ? { reshoot: true, copy: e.copy } : {}) });
+    index.get(key).push({ num, path, slot, ...(parsed.reshoot ? { reshoot: true, copy: parsed.copy } : {}) });
   });
   index.forEach((list, key) => {
     const reshoots = list.filter(e => e.reshoot);
     const shown = reshoots.length ? reshoots : list;
-    shown.sort((a, b) => a.num - b.num || (a.copy ?? 0) - (b.copy ?? 0) || a.path.join("/").localeCompare(b.path.join("/")));
+    shown.sort((a, b) => a.num - b.num || (a.copy ?? 0) - (b.copy ?? 0) || a.slot - b.slot || a.path.join("/").localeCompare(b.path.join("/")));
     if (shown !== list) index.set(key, shown);
   });
   return index;
 }
 
-/** Re-read the folder's file names, then refresh whatever shows photos. */
-async function rescanStyleImages() {
-  if (!styleImageRoot || getBackgroundTask("style-image-scan")) return;
-  const task = startBackgroundTask({ key: "style-image-scan", title: "Scanning model photo folder", category: "inventory", toast: false });
-  styleImageState = "scanning";
-  styleImageScanProgress = 0;
-  renderStyleImageStatus();
-  try {
-    const entries = await scanStyleImageFolder(styleImageRoot);
-    styleImageIndex = buildStyleImageIndex(entries);
-    styleImageMeta = { folderName: styleImageRoot.name, fileCount: entries.length, scannedAt: new Date().toISOString() };
-    await idbSet("index", { meta: styleImageMeta, entries });
-    styleImageState = "ready";
-    task?.finish({ msg: `Model photo scan complete: ${entries.length.toLocaleString()} images` });
-  } catch (err) {
-    task?.finish({ msg: `Couldn't read the image folder: ${err.message}`, type: "error", toast: true });
-    // Usually the server went away or permission was withdrawn.
-    styleImageState = (await styleImageRoot.queryPermission?.({ mode: "read" })) === "granted" ? "ready" : "needs-permission";
-  }
+function refreshStyleImageIndex() {
+  const entries = styleImageFolders.flatMap((folder, slot) =>
+    folder.state === "needs-permission" ? [] : (folder.entries ?? []).map(entry => ({ path: entry.path, slot })));
+  styleImageIndex = buildStyleImageIndex(entries);
   clearStyleThumbCache();
   renderStyleImageStatus();
   refreshStyleImageViews();
+}
+
+async function rescanStyleImages(folder) {
+  if (!folder.root || folder.state === "scanning") return;
+  const task = startBackgroundTask({
+    key: folder.pickerId + "-scan", title: `Scanning ${folder.root.name}`, category: "inventory", toast: false,
+  });
+  folder.state = "scanning";
+  folder.progress = 0;
+  renderStyleImageStatus();
+  try {
+    folder.entries = await scanStyleImageFolder(folder, task);
+    folder.scannedAt = new Date().toISOString();
+    await idbSet(folder.indexKey, { entries: folder.entries, meta: { scannedAt: folder.scannedAt } });
+    folder.state = "ready";
+    task?.finish({ msg: `${folder.root.name}: ${folder.entries.length.toLocaleString()} model photos found` });
+  } catch (err) {
+    const permission = await folder.root.queryPermission({ mode: "read" }).catch(() => "denied");
+    folder.state = permission === "granted" ? "ready" : "needs-permission";
+    task?.finish({ msg: `Couldn't read ${folder.root.name}: ${err.message}`, type: "error", toast: true });
+  }
+  refreshStyleImageIndex();
 }
 
 // ── Linking ──────────────────────────────────────────────────────────────────
 
-async function linkStyleImageFolder() {
+async function linkStyleImageFolder(folder) {
   let handle;
   try {
-    handle = await window.showDirectoryPicker({ id: "style-images", mode: "read" });
+    handle = await window.showDirectoryPicker({ id: folder.pickerId, mode: "read" });
   } catch {
     return; // picker closed
   }
-  styleImageRoot = handle;
-  await idbSet("root", handle);
-  await idbSet("index", undefined);
-  await rescanStyleImages();
+  if (folder.structured && handle.name.toUpperCase() !== STYLE_IMAGE_FOLDER) {
+    showIndicator(`Select the model photo folder at ${STYLE_IMAGE_LOCATION}.`, "error");
+    return;
+  }
+  if (await isLinkedModelPhotoFolder(handle)) {
+    showIndicator("This model photo folder is already linked.", "error");
+    return;
+  }
+  if (typeof samplePhotoRoot !== "undefined" && samplePhotoRoot && await handle.isSameEntry(samplePhotoRoot)) {
+    showIndicator("Choose a separate folder for model photos.", "error");
+    return;
+  }
+  folder.state = "updating";
+  folder.root = handle;
+  folder.entries = null;
+  folder.scannedAt = "";
+  await idbSet(folder.indexKey, undefined);
+  await idbSet(folder.rootKey, handle);
+  await rescanStyleImages(folder);
 }
 
 /** After a browser restart: ask for read access again (needs a click). */
-async function reconnectStyleImageFolder() {
-  if (!styleImageRoot) return;
-  const result = await styleImageRoot.requestPermission({ mode: "read" });
+async function reconnectStyleImageFolder(folder) {
+  const result = await folder.root.requestPermission({ mode: "read" }).catch(() => "denied");
   if (result !== "granted") return;
-  styleImageState = "ready";
-  renderStyleImageStatus();
-  refreshStyleImageViews();
-  rescanStyleImages();
+  folder.state = "ready";
+  refreshStyleImageIndex();
+  await rescanStyleImages(folder);
 }
 
-async function unlinkStyleImageFolder() {
-  if (!confirm("Stop showing photos from this folder? The folder itself isn't touched.")) return;
-  styleImageRoot = null;
-  styleImageIndex = new Map();
-  styleImageState = "none";
-  await idbSet("root", undefined);
-  await idbSet("index", undefined);
-  clearStyleThumbCache();
-  renderStyleImageStatus();
-  refreshStyleImageViews();
+async function unlinkStyleImageFolder(folder) {
+  if (!confirm(`Stop showing model photos from "${folder.root.name}"?`)) return;
+  folder.root = null;
+  folder.entries = null;
+  folder.scannedAt = "";
+  folder.state = "updating";
+  await idbSet(folder.rootKey, undefined);
+  await idbSet(folder.indexKey, undefined);
+  folder.state = "none";
+  refreshStyleImageIndex();
 }
 
-/** On load: reuse the remembered folder and its cached file list. */
+/** On load: reuse each remembered folder and its cached file list. */
 async function restoreStyleImageFolder() {
-  if (styleImageState === "unsupported") {
-    renderStyleImageStatus();
-    return;
-  }
-  const root = await idbGet("root");
-  if (!root) {
-    renderStyleImageStatus();
-    return;
-  }
-  styleImageRoot = root;
-  const cached = await idbGet("index");
-  if (cached?.entries) {
-    styleImageIndex = buildStyleImageIndex(cached.entries);
-    styleImageMeta = cached.meta ?? styleImageMeta;
-  }
-  const permission = await root.queryPermission({ mode: "read" });
-  if (permission === "granted") {
-    styleImageState = "ready";
-    renderStyleImageStatus();
-    refreshStyleImageViews();
-    rescanStyleImages(); // pick up new or renamed files quietly
-  } else {
-    styleImageState = "needs-permission";
-    renderStyleImageStatus();
+  if (!styleImageFoldersSupported) return;
+  await Promise.all(styleImageFolders.map(async folder => {
+    const root = await idbGet(folder.rootKey);
+    if (!root || (folder.structured && root.name.toUpperCase() !== STYLE_IMAGE_FOLDER)) return;
+    const cached = await idbGet(folder.indexKey);
+    const permission = await root.queryPermission({ mode: "read" }).catch(() => "denied");
+    folder.root = root;
+    folder.entries = cached?.entries ?? null;
+    folder.scannedAt = cached?.meta?.scannedAt ?? "";
+    folder.state = permission === "granted" ? "ready" : "needs-permission";
+  }));
+  refreshStyleImageIndex();
+  for (const folder of styleImageFolders) {
+    if (folder.state === "ready") rescanStyleImages(folder);
   }
 }
 
 // ── Reading images ───────────────────────────────────────────────────────────
 
 async function getStyleImageFile(entry) {
-  let dir = styleImageRoot;
+  let dir = styleImageFolders[entry.slot].root;
   for (const part of entry.path.slice(0, -1)) dir = await dir.getDirectoryHandle(part);
   const fileHandle = await dir.getFileHandle(entry.path[entry.path.length - 1]);
   return fileHandle.getFile();
@@ -342,7 +386,7 @@ function getStyleThumbUrl(styleNo, color) {
   if (!styleThumbCache.has(key)) {
     styleThumbCache.set(key, (async () => {
       const [first] = getStyleImageEntries(styleNo, color);
-      if (!first || styleImageState !== "ready" && styleImageState !== "scanning") return "";
+      if (!first) return "";
       const file = await getStyleImageFile(first);
       const bitmap = await createImageBitmap(file, { resizeWidth: STYLE_THUMB_PX * 2, resizeQuality: "medium" });
       const canvas = document.createElement("canvas");
@@ -449,7 +493,7 @@ async function openStyleGallery(styleNo, color) {
   closeStyleGalleryUrls();
   overlay.classList.add("open");
 
-  if (styleImageState === "needs-permission") {
+  if (modelPhotosNeedPermission()) {
     grid.replaceChildren(Object.assign(document.createElement("div"), { className: "style-gallery-empty", textContent: "Reconnect the image folder to see photos." }));
     return;
   }
@@ -475,7 +519,7 @@ async function openStyleGallery(styleNo, color) {
   if (!entries.length) {
     grid.replaceChildren(Object.assign(document.createElement("div"), {
       className: "style-gallery-empty",
-      textContent: styleImageRoot ? `No photos named "${styleNo} ${color.replace(/\//g, ".")} …" in the folder.` : "Link the image folder to see photos.",
+      textContent: styleImageFolders.some(folder => folder.root) ? `No photos named "${styleNo} ${color.replace(/\//g, ".")} …" in the linked folders.` : "Link the image folder to see photos.",
     }));
     return;
   }
@@ -485,7 +529,7 @@ async function openStyleGallery(styleNo, color) {
     fig.className = "style-gallery-item";
     const cap = document.createElement("figcaption");
     cap.textContent = entry.path[entry.path.length - 1];
-    cap.title = entry.path.join(" / ");
+    cap.title = [styleImageFolders[entry.slot].root.name, ...entry.path].join(" / ");
     fig.appendChild(cap);
     getStyleImageFile(entry).then(file => {
       const url = URL.createObjectURL(file);
@@ -532,47 +576,33 @@ function renderStyleImageStatus() {
     return s;
   };
 
-  switch (styleImageState) {
-    case "unsupported":
-      wrap.replaceChildren(text("Photos need Chrome or Edge", "This browser can't read folders."));
-      break;
-    case "none":
-      wrap.replaceChildren();
-      break;
-    case "needs-permission":
-      wrap.replaceChildren(text("Image folder disconnected", "Reconnect it from the menu (⋮) to show photos.", true));
-      break;
-    case "scanning":
-      wrap.replaceChildren(text(styleImageScanProgress
-        ? `Reading folder… ${styleImageScanProgress.toLocaleString()} files`
-        : "Reading folder…"));
-      break;
-    default: {
-      const when = styleImageMeta.scannedAt ? new Date(styleImageMeta.scannedAt).toLocaleString() : "";
-      wrap.replaceChildren(
-        text(`📁 ${styleImageMeta.folderName} · ${styleImageMeta.fileCount.toLocaleString()} photos`, when ? `Checked ${when}` : ""),
-      );
+  if (!styleImageFoldersSupported) {
+    wrap.replaceChildren(text("Photos need Chrome or Edge", "This browser can't read folders."));
+    return;
+  }
+
+  const statuses = styleImageFolders.flatMap(folder => {
+    if (!folder.root) return [];
+    const name = folder.root.name;
+    if (folder.state === "needs-permission") {
+      return text(`${name} disconnected`, `Choose Reconnect ${folder.label} in the menu (⋮).`, true);
     }
-  }
+    if (folder.state === "scanning") return text(`Reading ${name}… ${folder.progress.toLocaleString()} files`);
+    if (folder.entries === null) return text(`${name} could not be scanned`, `Choose Rescan ${folder.label} in the menu (⋮).`, true);
+    const when = new Date(folder.scannedAt).toLocaleString();
+    return text(`📁 ${name} · ${folder.entries.length.toLocaleString()} photos`, `Checked ${when}`);
+  });
+  wrap.replaceChildren(...(statuses.length ? statuses : [
+    text("Model photo folder not linked", `Use Link Image Folder in the menu (⋮) and select ${STYLE_IMAGE_LOCATION}.`),
+  ]));
 }
 
-/**
- * The header menu's image-folder item: its label for the folder's state
- * ("" hides it), and whether Unlink applies.
- */
-function getStyleImageMenuState() {
-  switch (styleImageState) {
-    case "none": return { label: "Link Image Folder", canUnlink: false };
-    case "needs-permission": return { label: "Reconnect Image Folder", canUnlink: true };
-    case "ready": return { label: "Rescan Image Folder", canUnlink: true };
-    default: return { label: "", canUnlink: false }; // unsupported, or mid-scan
-  }
-}
-
-function runStyleImageMenuAction() {
-  if (styleImageState === "none") linkStyleImageFolder();
-  else if (styleImageState === "needs-permission") reconnectStyleImageFolder();
-  else if (styleImageState === "ready") rescanStyleImages();
+function getStyleImageMenuState(slot) {
+  const folder = styleImageFolders[slot];
+  if (!styleImageFoldersSupported || ["scanning", "updating"].includes(folder.state)) return { label: "", canUnlink: false };
+  if (!folder.root) return { label: `Link ${folder.label}`, canUnlink: false };
+  const action = folder.state === "needs-permission" ? "Reconnect" : "Rescan";
+  return { label: `${action} ${folder.label}`, canUnlink: true };
 }
 
 /** Redraw what shows photos — the Styles table, and banner style rows. */
@@ -601,14 +631,19 @@ function initStyleImages() {
   document.addEventListener("keydown", e => {
     if (e.key === "Escape" && overlay?.classList.contains("open")) closeStyleGallery();
   });
-  // The menu click is the gesture the browser needs before it re-grants access.
-  document.getElementById("headerMenuStyleFolder")?.addEventListener("click", () => {
-    closeHeaderMenu();
-    runStyleImageMenuAction();
-  });
-  document.getElementById("headerMenuStyleFolderUnlink")?.addEventListener("click", () => {
-    closeHeaderMenu();
-    unlinkStyleImageFolder();
+  // The menu click supplies the browser gesture needed to grant access.
+  styleImageFolders.forEach((folder, slot) => {
+    const menuId = slot === 0 ? "headerMenuStyleFolder" : "headerMenuSecondStyleFolder";
+    document.getElementById(menuId)?.addEventListener("click", () => {
+      closeHeaderMenu();
+      if (!folder.root) linkStyleImageFolder(folder);
+      else if (folder.state === "needs-permission") reconnectStyleImageFolder(folder);
+      else rescanStyleImages(folder);
+    });
+    document.getElementById(menuId + "Unlink")?.addEventListener("click", () => {
+      closeHeaderMenu();
+      unlinkStyleImageFolder(folder);
+    });
   });
   renderStyleImageStatus();
   // The folder itself is restored after sign-in (main.js) — matching names

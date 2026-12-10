@@ -417,7 +417,7 @@ function formatReportDate(value) {
 
 /** Photos in reports only when the folder is linked and readable. */
 function reportHasPhotos() {
-  return styleImageState === "ready" || styleImageState === "scanning" || samplePhotoState === "ready" || samplePhotoState === "scanning";
+  return canReadModelPhotos() || samplePhotoState === "ready" || samplePhotoState === "scanning";
 }
 
 // ── Shared style fields ──────────────────────────────────────────────────────
@@ -516,8 +516,8 @@ function reportStyleColumns(rows, { leadingSet = false } = {}) {
 
 function reportColorHtml(row) {
   const count = getLiveColorCount(row.styleNo);
-  const missingPhotos = count > 1 && typeof hasMissingColorPhotos === "function" && hasMissingColorPhotos(row.styleNo);
-  const label = `${count} color options${missingPhotos ? " · Some colors are missing model photos" : ""}`;
+  const missingPhotos = count > 1 && isMissingColorPhoto(row.styleNo, row.color);
+  const label = `${count} color options${missingPhotos ? " · This color is missing model photos" : ""}`;
   const badge = count > 1 ? `<span class="color-count${missingPhotos ? " is-missing-photos" : ""}" aria-label="${label}">${count}</span>` : "";
   return `<span class="report-color"><span class="color-count-slot">${badge}</span><span>${escapeReportHtml(row.color)}</span></span>`;
 }
@@ -937,13 +937,17 @@ async function loadPhotocardImage(entry, readFile = getStyleImageFile) {
  * set by set in shoot order, pieces in PHOTOCARD_PIECE_ORDER, each `copies`
  * times. `entryOf(styleNo, color)` picks the photo (model photo #4, or the sample).
  */
-function buildPhotocards(shoot, { copies = PHOTOCARD_COPIES, entryOf = photocardPhotoEntry } = {}) {
+function buildPhotocards(shoot, { copies = PHOTOCARD_COPIES, entryOf = photocardPhotoEntry, uncheckedOnly = false } = {}) {
   const cards = [];
-  const shootBlocks = groupBySet(shoot.styles ?? []).filter(block => styleSetKey(block[0].styleNo, block[0].color));
+  const styles = shoot.styles ?? [];
+  const shootBlocks = uncheckedOnly
+    ? groupBySet(styles.filter(style => style.photocard !== true))
+    : groupBySet(styles).filter(block => styleSetKey(block[0].styleNo, block[0].color));
   const shootSetColors = new Set(shootBlocks.map(([piece]) => styleSetKey(piece.styleNo, piece.color)));
   const visitedSets = new Set();
   const extraBlocks = new Map();
-  shootBlocks.forEach(([piece]) => {
+  const setsForExtraColors = uncheckedOnly ? [] : shootBlocks;
+  setsForExtraColors.forEach(([piece]) => {
     const set = styleFamilyKey(piece.styleNo);
     if (visitedSets.has(set)) return;
     visitedSets.add(set);
@@ -1027,16 +1031,23 @@ function photocardCropMarks() {
   return v.concat(h).join("");
 }
 
-async function exportShootPhotocards(id) {
+async function exportShootPhotocards(id, { uncheckedOnly = false } = {}) {
+  if (uncheckedOnly) {
+    try {
+      await photoshootWrites.get(id);
+    } catch {
+      return; // The checkbox handler reports the failed save.
+    }
+  }
   const shoot = getPhotoshootById(id);
   if (!shoot) return;
-  if (styleImageState !== "ready" && styleImageState !== "scanning") {
+  if (!canReadModelPhotos()) {
     showIndicator("Link the model photo folder to print photocards", "error");
     return;
   }
-  const pieces = buildPhotocards(shoot);
+  const pieces = buildPhotocards(shoot, { uncheckedOnly });
   if (!pieces.length) {
-    showIndicator("No sets in this shoot", "error");
+    showIndicator(uncheckedOnly ? "No unchecked styles in this shoot" : "No sets in this shoot", "error");
     return;
   }
 
@@ -1066,7 +1077,7 @@ async function exportShootPhotocards(id) {
     sheets.push(`<div class="sheet">${photocardCropMarks()}${page.map(front).join("")}</div>`);
     sheets.push(`<div class="sheet">${photocardCropMarks()}${page.map(back).join("")}</div>`);
   }
-  const fileTitle = `${shootFileBase(shoot)} Photocards`;
+  const fileTitle = `${shootFileBase(shoot)} Photocards${uncheckedOnly ? " - Unchecked" : ""}`;
   const html = `<!doctype html><html><head><meta charset="utf-8"><title>${escapeReportHtml(fileTitle)}</title><style>${PHOTOCARD_CSS}</style></head><body>${sheets.join("")}</body></html>`;
 
   await printHtml(html, fileTitle);
@@ -1290,5 +1301,9 @@ function initExports() {
   document.getElementById("shootMenuPhotocards")?.addEventListener("click", () => {
     closeShootPaneMenu();
     if (paneShootId) exportShootPhotocards(paneShootId);
+  });
+  document.getElementById("shootMenuPhotocardsUnchecked")?.addEventListener("click", () => {
+    closeShootPaneMenu();
+    if (paneShootId) exportShootPhotocards(paneShootId, { uncheckedOnly: true });
   });
 }

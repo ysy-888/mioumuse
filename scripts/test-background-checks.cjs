@@ -25,10 +25,10 @@ async function mailchimp(fail) {
 }
 async function scan(fail) {
  let release;const gate=new Promise(r=>release=r);
- const ctx=context({styleImageRoot:{name:'Model photos',queryPermission:async()=> 'granted'},renderStyleImageStatus:()=>{},
- scanStyleImageFolder:async()=>{await gate;if(fail)throw new Error('Folder disconnected');return [{path:['photo.jpg']}];},buildStyleImageIndex:entries=>entries,idbSet:async()=>{},clearStyleThumbCache:()=>{},refreshStyleImageViews:()=>{}});
- vm.runInContext('let styleImageState="ready",styleImageScanProgress=0,styleImageIndex,styleImageMeta;',ctx);
- add(ctx,'js/style-images.js','rescanStyleImages');const work=ctx.rescanStyleImages();assert.equal(ctx.status(),'running');release();await work;assert.equal(ctx.status(),fail?'failed':'complete');
+ const folder={root:{name:'Model photos',queryPermission:async()=> 'granted'},pickerId:'style-images',indexKey:'index',state:'ready'};
+ const ctx=context({renderStyleImageStatus:()=>{},refreshStyleImageIndex:()=>{},
+ scanStyleImageFolder:async()=>{await gate;if(fail)throw new Error('Folder disconnected');return [{path:['photo.jpg']}];},idbSet:async()=>{}});
+ add(ctx,'js/style-images.js','rescanStyleImages');const work=ctx.rescanStyleImages(folder);assert.equal(ctx.status(),'running');release();await work;assert.equal(ctx.status(),fail?'failed':'complete');
 }
 async function sample(fail) {
  let release;const gate=new Promise(r=>release=r);

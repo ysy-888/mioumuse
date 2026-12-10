@@ -1078,16 +1078,24 @@ user + Style # + Color, and are loaded 1,000 rows at a time.
 ### Style photos
 
 Photos come straight from a folder on the network — nothing is uploaded.
-In the Styles tab, the header menu's **Link image folder** picks the folder (Chrome or Edge;
-browsers only let a website read a folder the user chooses). Subfolders are
-searched too, except ones that never hold style photos: `00 SHOOTS`,
-`01 EDITORIAL SHOOTS`, `EDITORIAL edits`, `STYLE NOT IN DATABASE` and
-`DUPLICATES` (`STYLE_IMAGE_SKIP_FOLDERS` in `js/style-images.js`; matched by
-name, so renaming one of them means updating that list). File names say what
-each photo is:
+In Chrome or Edge, open **Styles**, choose **Link Image Folder** from the
+header menu (⋮), and select `Z:\E-COMM PHOTOS\STYLES`. Browsers require you
+to choose the folder once. If you previously linked the old location,
+choose **Link Image Folder** again to grant access to the new one.
 
-```
-STYLE COLOR NUMBER.ext        D1898 WHITE.BROWN 4.jpg
+Use **Link Second Model Photo Folder** in the same menu to add another
+location. The app shows photos from both folders together. The second
+folder can use Style # subfolders or store photos at the top level.
+Each folder has its own reconnect, rescan, and unlink actions.
+
+In the primary folder, each first-level folder is a Style #. Its photos start with that same
+Style #, followed by the colour and optional photo number. The app also
+looks inside subfolders of a Style # folder. It skips `00 SHOOTS`,
+`01 EDITORIAL SHOOTS`, `EDITORIAL edits`, `STYLE NOT IN DATABASE` and
+`DUPLICATES`.
+
+```text
+STYLES\D1898\D1898 WHITE.BROWN 4.jpg
 ```
 
 Separated by spaces; a `/` in the colour is written `.` (so `WHITE.BROWN`
@@ -1491,6 +1499,11 @@ A set's pieces are still pulled together after that.
     highest status).
   - **By Style**: sets first, then everything else, each by Style # (D850
     before D1200) and colour.
+- **Photocard** is a manual checkbox for each Style # and Color in a shoot.
+  Use **Photocard → TRUE / FALSE** above the styles to show printed or unprinted rows.
+  **Print photocards PDF · Unchecked styles** in the shoot's ⋯ menu prints
+  unchecked styles in that shoot that have a model photo. Printing leaves the
+  checkboxes as they are.
 - **A shoot's ⋯ menu → Print photocards**: 3.5" × 5" cards for the shoot's
   sets, four to a portrait letter page, with crop marks to cut along. Each
   set piece with a model photo gets two cards, including other active colours

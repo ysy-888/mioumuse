@@ -12,7 +12,7 @@ const ctx = {
   filteredStyles: rows, STYLE_QTY_FIGURES: figures, STYLE_COLUMNS: dataColumns, APP_NAME:'MIOU MUSE', EMPTY_DISPLAY:'—',
   document: { querySelectorAll:()=>headers, querySelector:()=>headers.some(h=>h.dataset.col==='image')?{}:null, getElementById:()=>({value:'cotton'}) },
   getTableView:()=>({hidden}), reportHasPhotos:()=>true, completeStyleSetBlocks:rs=>rs.map(r=>[r]),
-  styleImageState:'ready', samplePhotoState:'ready', describeShootStatus:()=>({label:'Need to Shoot'}),
+  canReadModelPhotos:()=>true, samplePhotoState:'ready', describeShootStatus:()=>({label:'Need to Shoot'}),
   styleQtyFigures:()=>figures.map(f=>({...f,text:'12'})),
   createStyleMgStatusCell:()=>({outerHTML:'<span class="mg-avail-pill is-yes">Available</span>'}),
   formatAvailableMonth:()=> 'FEB',ihdSortValue:s=>s.ihd,shootStatusText:()=> 'Need to Shoot',todayYmd:()=> '2026-11-24',

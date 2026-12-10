@@ -696,7 +696,7 @@ function createPoColorRow(group, style, cols, first, po = group.pos[0], span = g
     const td = document.createElement("td");
     td.dataset.col = col;
     if (col === "image") td.appendChild(createStyleThumb(style.styleNo, style.color));
-    else if (col === "color") mountSearchHighlightedText(td, style.color);
+    else if (col === "color") mountStyleColorCell(td, style.styleNo, style.color);
     else if (col === "status") td.appendChild(createStyleStatusPill(style.status));
     else if (col === "available") {
       const dates = document.createElement("div");

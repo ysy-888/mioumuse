@@ -75,30 +75,9 @@ function describeShootStatus(styleNo, color) {
   }
   const method = getShootMethod(styleNo, color);
   if (method === "cg" && entry.generatedAt) {
-    return { tone: "generated", method, label: "Generated", shoots: [] };
+    return { tone: "generated", method, label: "Gen", shoots: [] };
   }
   return { tone: "needed", method, label: method === "cg" ? getShootMethodLabel(method) : method === "photoshoot" ? "Photoshoot · not scheduled" : "To decide", shoots: [] };
-}
-
-function createCgProductionButton(styleNo, color, generated, onDone) {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "shoot-pick";
-  button.textContent = generated ? "Confirmed" : "Generated";
-  button.setAttribute("aria-label", `${button.textContent}: ${styleNo} ${color}`);
-  button.addEventListener("click", async event => {
-    event.stopPropagation();
-    button.disabled = true;
-    try {
-      await advanceCgProduction(styleNo, color, generated);
-      showIndicator(`${styleNo} ${color} ${generated ? "marked complete" : "marked generated"}`, "success");
-      onDone();
-    } catch (err) {
-      showIndicator(err.message || "Couldn't save CG status.", "error");
-      button.disabled = false;
-    }
-  });
-  return button;
 }
 
 const SHOOT_REASON_ICON_PATHS = {
@@ -324,19 +303,24 @@ function openShootMenu(anchor, styleNo, color, onDone) {
     menu.querySelector("button:not(:disabled)")?.focus();
   };
 
-  const done = describeShootStatus(styleNo, color)?.tone === "shot";
+  const entry = getShootListEntry(styleNo, color);
+  const done = Boolean(entry?.shotShootId);
+  const cgWorkflow = anchor.closest("#needTable") && entry?.method === "cg" && !done;
+  const generated = Boolean(entry?.generatedAt);
   menu.append(
     item("Add to Photoshoot ›", showShoots),
-    item("Mark as Complete", async () => {
+    item(cgWorkflow ? (generated ? "Done" : "Gen") : "Mark as Complete", async () => {
       closeShootMenu();
       try {
-        await markStylesCompleteCg([style]);
-        showIndicator(`${styleNo} ${color} marked complete (No Photoshoot)`, "success");
+        if (cgWorkflow) await advanceCgProduction(styleNo, color, generated);
+        else await markStylesCompleteCg([style]);
+        const message = cgWorkflow && !generated ? "marked generated" : "marked complete (No Photoshoot)";
+        showIndicator(`${styleNo} ${color} ${message}`, "success");
       } catch (err) {
-        showIndicator(err.message || "Couldn't mark it complete.", "error");
+        showIndicator(err.message || "Couldn't save the shoot status.", "error");
       }
       onDone();
-    }, { disabled: done, title: done ? "Already done" : "Made in Photoshop or with AI — logged as No Photoshoot today" }),
+    }, { disabled: done, title: done ? "Already done" : cgWorkflow && !generated ? "Mark generated" : "Mark complete and log as No Photoshoot" }),
   );
   if (needsShoot(styleNo, color)) {
     menu.append(item("Remove from Need to Shoot", async () => {
@@ -827,18 +811,7 @@ function renderNeedTable() {
           break;
         }
         case "type": td.appendChild(createShootTypePill(r.styleNo, r.color)); break;
-        case "color": {
-          // The Color, and how many colours the style comes in.
-          // The colour gets the "…" when it's long; the count always shows.
-          const wrap = document.createElement("div");
-          wrap.className = "need-color-cell";
-          const text = document.createElement("span");
-          mountSearchHighlightedText(text, r.color);
-          wrap.append(createColorCountBadge(r.styleNo) ?? document.createElement("span"), text);
-          td.title = r.color;
-          td.append(wrap);
-          break;
-        }
+        case "color": mountStyleColorCell(td, r.styleNo, r.color); break;
         case "available": {
           // The month pill, and under it the IHD once it's confirmed (as on Styles and POs).
           const style = findStyle(r.styleNo, r.color);
@@ -849,7 +822,7 @@ function renderNeedTable() {
           }
           break;
         }
-        case "shoot": td.appendChild(createStyleShootCell(findStyle(r.styleNo, r.color) ?? { styleNo: r.styleNo, color: r.color, status: r.n41 }, { sample: false, cgActions: true })); break;
+        case "shoot": td.appendChild(createStyleShootCell(findStyle(r.styleNo, r.color) ?? { styleNo: r.styleNo, color: r.color, status: r.n41 }, { sample: false })); break;
         case "sample": mountNeedSampleStatus(td, findStyle(r.styleNo, r.color)); break;
         case "n41": td.appendChild(createStyleStatusPill(r.n41)); break;
         case "added": setDisplayText(td, r.addedAt ? formatLongDate(r.addedAt.slice(0, 10)) : EMPTY_DISPLAY); break;
@@ -1179,9 +1152,9 @@ const SHOOT_VIEW_COLUMNS = [
   { col: "notes", label: "Notes", width: "minmax(140px, 1fr)", min: 140 },
 ];
 const SHOOT_LEAD_COLS = "12px 44px 24px 40px";
-const SHOOT_END_COL = "24px";
+const SHOOT_END_COLS = "72px 24px";
 /** Lead + end columns, the 12px gaps around them, and the group boxes' edges. */
-const SHOOT_FIXED_WIDTH = 12 + 44 + 24 + 40 + 24 + 5 * 12 + 24;
+const SHOOT_FIXED_WIDTH = 12 + 44 + 24 + 40 + 72 + 24 + 6 * 12 + 24;
 
 /** The columns showing now, in order (set by layoutShootColumns). */
 let shootPaneColumns = SHOOT_VIEW_COLUMNS.map(c => c.col);
@@ -1223,7 +1196,7 @@ function layoutShootColumns() {
   const flexColumn = shown.includes("notes") ? null : shown.includes("color") ? "color" : "style";
   const widths = shown.map(c => c === flexColumn ? `minmax(${byCol.get(c).min}px, 1fr)` : byCol.get(c).width);
   document.querySelector("#shootPane .shoot-styles-section")
-    ?.style.setProperty("--shoot-cols", [SHOOT_LEAD_COLS, ...widths, SHOOT_END_COL].join(" "));
+    ?.style.setProperty("--shoot-cols", [SHOOT_LEAD_COLS, ...widths, SHOOT_END_COLS].join(" "));
   const head = document.getElementById("shootPaneStylesHead");
   if (head) {
     const span = (text, className = "") => Object.assign(document.createElement("span"), { textContent: text, className });
@@ -1246,7 +1219,7 @@ function layoutShootColumns() {
     head.replaceChildren(
       span(""), span(""), span(""), span(""),
       ...shown.map(headOf),
-      span(""),
+      span("Photocard", "shoot-photocard"), span(""),
     );
   }
   return changed;
@@ -1437,12 +1410,26 @@ function renderShootPane(shoot) {
       .map(block => block.filter(set => set.some(s => shootStyleMatches(s, q))))
       .filter(block => block.length);
   }
+  const photocardFilter = document.getElementById("shootPhotocardFilter").value;
+  if (photocardFilter !== "all") {
+    const printed = photocardFilter === "true";
+    blocks = blocks.map(block => block
+      .map(set => set.filter(style => (style.photocard === true) === printed))
+      .filter(set => set.length))
+      .filter(block => block.length);
+  }
+  if (!blocks.length) {
+    list.replaceChildren(Object.assign(document.createElement("div"), {
+      className: "item-tasks-empty", textContent: "No styles match the Photocard filter.",
+    }));
+    return;
+  }
   const nodes = blocks.map((block, b) => {
     const grouped = block.flat().length > 1;
     const sets = block.map((set, k) => {
       const rows = set.map((s, i) => createShootStyleRow(shoot, s, place.get(s), b, blocks.length, {
         inSet: set.length > 1,
-        lead: !searching && k === 0 && i === 0,
+        lead: !searching && photocardFilter === "all" && k === 0 && i === 0,
         grouped,
       }));
       if (rows.length === 1) return rows[0];
@@ -1555,7 +1542,7 @@ function createShootStyleRow(shoot, s, index, block, blockCount, { inSet = false
   const col = createShootColorSelect(shoot, s) ?? document.createElement("span");
   if (col.tagName === "SPAN") mountSearchHighlightedText(col, s.color);
   const color = cell("need-color-cell");
-  color.append(createColorCountBadge(s.styleNo) ?? document.createElement("span"), col);
+  color.append(createColorCountBadge(s.styleNo, s.color) ?? document.createElement("span"), col);
   if (inSet) name.appendChild(createSetTag(s.styleNo, s.color));
   name.append(no);
   name.title = s.styleNo;
@@ -1601,6 +1588,26 @@ function createShootStyleRow(shoot, s, index, block, blockCount, { inSet = false
     },
   };
   shootPaneColumns.forEach(col => { if (cells[col]) row.appendChild(cells[col]()); });
+
+  const photocard = cell("shoot-photocard");
+  const checkbox = Object.assign(document.createElement("input"), {
+    type: "checkbox", className: "row-select", checked: s.photocard === true,
+  });
+  checkbox.setAttribute("aria-label", `Photocard printed for ${s.styleNo} ${s.color}`);
+  checkbox.addEventListener("change", async () => {
+    const printed = checkbox.checked;
+    checkbox.disabled = true;
+    try {
+      if (shootOrderPending?.id === shoot.id) await flushShootOrder();
+      await setPhotoshootPhotocard(shoot.id, s.styleNo, s.color, printed);
+    } catch (err) {
+      showIndicator(err.message || "Couldn't save the Photocard status.", "error");
+    } finally {
+      if (paneShootId === shoot.id) renderShootPane(shoot);
+    }
+  });
+  photocard.appendChild(checkbox);
+  row.appendChild(photocard);
 
   const end = cell("shoot-style-end");
   const remove = document.createElement("button");
@@ -2135,6 +2142,10 @@ function initPhotoshoots() {
     if (menu && !menu.hidden) { closeShootPaneMenu(); return; }
     // Docked, it's the page itself — Esc doesn't close it.
     if (!isShootPaneDocked()) closeShootPane();
+  });
+  document.getElementById("shootPhotocardFilter").addEventListener("change", () => {
+    const shoot = getPhotoshootById(paneShootId);
+    if (shoot) renderShootPane(shoot);
   });
   initShootStyleReorder();
   initShootColumnFit();

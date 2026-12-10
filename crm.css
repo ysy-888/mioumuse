@@ -7665,7 +7665,7 @@ span.dash-event { cursor: pointer; /* clicking selects the day */ }
 /* Styles and Need to Shoot: only as wide as their columns. Styles sits on
    the left, leaving room for the style pane on the right; Need is centered. */
 #stylesTable { width: max-content; margin: 0; }
-#needTable { width: max-content; margin: 0 auto; }
+#needTable { width: max-content; min-width: 0; margin: 0 auto; table-layout: auto; }
 body:has(#stylePane:not([hidden])) #stylesTableWrap > .table-scroll-x { margin-right: 540px; }
 #stylesTable .col-description,
 #needTable .col-description { width: 300px; }
@@ -8607,13 +8607,23 @@ body:has(#stylePane:not([hidden])) #posTableWrap > .table-scroll-y { margin-righ
    js/photoshoots.js (layoutShootColumns) sets --shoot-cols for the columns
    that show and fit; this is only the starting value. */
 .shoot-pane {
-  --shoot-cols: 12px 44px 24px 40px minmax(155px, 185px) minmax(170px, 250px) 84px 210px 108px minmax(140px, 1fr) 24px;
+  --shoot-cols: 12px 44px 24px 40px minmax(155px, 185px) minmax(170px, 250px) 84px 210px 108px minmax(140px, 1fr) 72px 24px;
 }
 .shoot-style-list {
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
+.shoot-photocard-filter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  margin-bottom: 8px;
+  font-size: 12px;
+}
+.shoot-photocard-filter select { width: auto; }
+.shoot-photocard { justify-self: center; }
 /* As wide as the columns need, no wider. */
 .shoot-style-list,
 .shoot-style-head { max-width: 1480px; }
@@ -8998,7 +9008,6 @@ body:has(#stylePane:not([hidden])) #posTableWrap > .table-scroll-y { margin-righ
 /* ── IHD in Photoshoots ── */
 .need-table .col-ihd { width: 150px; min-width: 140px; }
 .need-table td[data-col="ihd"] { padding: 2px 4px; cursor: default; }
-.need-table .col-shoot { width: 260px; }
 
 
 /* Shoot cell: the New Style / New Color / Reshoot buttons, and beside them a
@@ -12220,7 +12229,6 @@ a.email-product-url:hover { color: var(--text); text-decoration: underline; }
    page's pill. The Shoot cell is one button to put a style on Need to Shoot,
    or — once it's there — the choice between Photoshoot and CG. */
 .styles-table .col-shoot { width: 300px; min-width: 280px; }
-.need-table .col-shoot { width: 300px; }
 .need-table .col-sample { width: 230px; min-width: 230px; }
 .need-table :is(th, td)[data-col="sample"] { min-width: 230px; }
 .need-table .col-color { width: 218px; min-width: 218px; }
@@ -12232,17 +12240,12 @@ td > .style-shoot-cell {
   justify-items: start;
   column-gap: 8px;
 }
-td > .style-shoot-cell.has-cg-action { grid-template-columns: auto auto auto; }
-.cg-production-action {
-  --c: #1f56a5;
-  --tint: #e1ecfb;
-  grid-column: 3;
-  grid-row: 1;
-  width: auto;
-  padding: 0 8px;
-  color: #374151;
-  font-size: 11px;
-  font-weight: 600;
+#needTable .col-shoot { width: 128px; min-width: 0; }
+#needTable:has(td[data-col="shoot"] .shoot-status) .col-shoot { width: 192px; }
+#needTable td[data-col="shoot"] { text-align: left; }
+#needTable td > .style-shoot-cell {
+  display: inline-flex;
+  width: max-content;
 }
 .shoot-pick-add,
 .shoot-pick-method {

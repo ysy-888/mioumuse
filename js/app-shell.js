@@ -334,14 +334,15 @@ function syncHeaderMenu() {
     item.hidden = !item.dataset.pages.split(" ").includes(page);
   });
 
-  // The image folder's one action depends on its state (js/style-images.js).
-  const folder = document.getElementById("headerMenuStyleFolder");
-  const unlink = document.getElementById("headerMenuStyleFolderUnlink");
-  if (page === "styles" && folder && unlink) {
-    const { label, canUnlink } = getStyleImageMenuState();
-    folder.hidden = !label;
-    if (label) folder.querySelector("span").textContent = label;
-    unlink.hidden = !canUnlink;
+  if (page === "styles") {
+    ["headerMenuStyleFolder", "headerMenuSecondStyleFolder"].forEach((id, slot) => {
+      const folder = document.getElementById(id);
+      const unlink = document.getElementById(id + "Unlink");
+      const { label, canUnlink } = getStyleImageMenuState(slot);
+      folder.hidden = !label;
+      if (label) folder.querySelector("span").textContent = label;
+      unlink.hidden = !canUnlink;
+    });
   }
   // Same for the sample photo folder (js/sample-photos.js).
   const sampleFolder = document.getElementById("headerMenuSampleFolder");

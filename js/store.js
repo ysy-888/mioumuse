@@ -2236,7 +2236,11 @@ function normalizePhotoshoot(raw) {
     status: raw?.status === "complete" ? "complete" : "planned",
     completedAt: String(raw?.completedAt ?? ""),
     styles: (Array.isArray(raw?.styles) ? raw.styles : [])
-      .map(s => ({ styleNo: String(s?.styleNo ?? "").trim(), color: String(s?.color ?? "").trim() }))
+      .map(s => ({
+        styleNo: String(s?.styleNo ?? "").trim(),
+        color: String(s?.color ?? "").trim(),
+        photocard: s?.photocard === true,
+      }))
       .filter(s => {
         const key = styleKey(s.styleNo, s.color);
         if (!s.styleNo || seen.has(key)) return false;
@@ -2337,15 +2341,46 @@ async function createPhotoshoot(fields) {
   return shoot;
 }
 
+const photoshootWrites = new Map();
+
+/** Apply each edit to the latest saved shoot before writing its styles. */
+function savePhotoshootEdit(id, edit) {
+  const previous = photoshootWrites.get(id) ?? Promise.resolve();
+  const save = previous.catch(() => {}).then(async () => {
+    const shoot = getPhotoshootById(id);
+    if (!shoot) throw new Error(`Photoshoot ${id} not found.`);
+    const merged = normalizePhotoshoot({ ...shoot, ...edit(shoot) });
+    validatePhotoshoot(merged);
+    await persistPhotoshoot(merged);
+    Object.assign(shoot, merged);
+    return shoot;
+  });
+  photoshootWrites.set(id, save);
+  return save.finally(() => {
+    if (photoshootWrites.get(id) === save) photoshootWrites.delete(id);
+  });
+}
+
 async function updatePhotoshoot(id, patch) {
-  const shoot = getPhotoshootById(id);
-  if (!shoot) throw new Error(`Photoshoot ${id} not found.`);
-  const merged = normalizePhotoshoot({ ...shoot, ...patch });
-  validatePhotoshoot(merged);
-  await persistPhotoshoot(merged);
-  Object.assign(shoot, merged);
+  const shoot = await savePhotoshootEdit(id, current => {
+    if (!Array.isArray(patch.styles)) return patch;
+    const printed = new Set(current.styles.filter(style => style.photocard).map(style => styleKey(style.styleNo, style.color)));
+    return {
+      ...patch,
+      styles: patch.styles.map(style => ({ ...style, photocard: printed.has(styleKey(style.styleNo, style.color)) })),
+    };
+  });
   await ensureOnShootList(shoot.styles, shoot.status === "planned");
   return shoot;
+}
+
+function setPhotoshootPhotocard(id, styleNo, color, printed) {
+  const key = styleKey(styleNo, color);
+  return savePhotoshootEdit(id, shoot => {
+    const target = shoot.styles.find(style => styleKey(style.styleNo, style.color) === key);
+    if (!target) throw new Error("This style is no longer in the photoshoot.");
+    return { styles: shoot.styles.map(style => style === target ? { ...style, photocard: printed } : style) };
+  });
 }
 
 /**

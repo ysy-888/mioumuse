@@ -230,7 +230,7 @@ function renderStylePaneHeader(style) {
   const fromDeletedView = paneStyle.deleted;
   const colors = getStylePaneColors(style.styleNo, fromDeletedView);
   // How many colours it comes in (Cancelled on N41 not counted), after the colour.
-  const colorCount = deleted ? null : createColorCountBadge(style.styleNo);
+  const colorCount = deleted ? null : createColorCountBadge(style.styleNo, style.color);
   if (colors.length < 2) {
     name.textContent = `${style.styleNo} · ${style.color}`;
     title.replaceChildren(name);
@@ -440,8 +440,8 @@ function renderStylePanePhotoList(style) {
   };
   const entries = getStyleImageEntries(style.styleNo, style.color);
   count.textContent = arePhotosKnown() ? String(entries.length) : "";
-  if (styleImageState === "needs-permission") return renderStylePaneSample(style, note("Reconnect the image folder (Styles → menu ⋮) to see photos."));
-  if (styleImageState !== "ready" && styleImageState !== "scanning") return renderStylePaneSample(style, note("Link the image folder (Styles → menu ⋮) to see photos."));
+  if (modelPhotosNeedPermission()) return renderStylePaneSample(style, note("Reconnect the image folder (Styles → menu ⋮) to see photos."));
+  if (!canReadModelPhotos()) return renderStylePaneSample(style, note("Link the image folder (Styles → menu ⋮) to see photos."));
   if (!entries.length) return renderStylePaneSample(style, note(`No model photos named "${style.styleNo} ${style.color.replace(/\//g, ".")} …" yet.`));
 
   const forStyle = paneStyle;

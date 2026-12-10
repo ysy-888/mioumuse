@@ -92,7 +92,7 @@ async function linkSamplePhotoFolder() {
   } catch {
     return; // picker closed
   }
-  if (styleImageRoot && await handle.isSameEntry(styleImageRoot)) {
+  if (await isLinkedModelPhotoFolder(handle)) {
     showIndicator("That's the model photo folder — pick a separate folder for sample photos", "error");
     return;
   }
