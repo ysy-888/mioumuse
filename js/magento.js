@@ -263,7 +263,7 @@ async function saveMgTableStock(product, changes, control) {
   try {
     const saved = applyMgGroups(await callMagento("update", { sku: product.sku, changes }));
     Object.assign(product, pickMgSummary(saved));
-    mgSalable.set(product.sku, saved.salableQty ?? null);
+    recordMgSalable(product.sku, saved.salableQty ?? null);
     absorbMgProduct(product);
     forgetMgSkuList();
     if (mgPane?.saved.sku === product.sku) {
@@ -378,10 +378,21 @@ async function loadMagentoProducts() {
  * items have none. Not allowed or not there: the column stays blank, once said.
  */
 async function loadMgSalable(seq, items) {
-  const skus = items.filter(p => p.type !== "grouped" && mgAtsTargets.has(p.sku) && !mgFreshSalable.has(p.sku)).map(p => p.sku);
+  const skus = [...new Set(items.filter(p => p.type !== "grouped" && !mgDuplicateSkus.has(p.sku)
+    && !mgFreshSalable.has(p.sku)).map(p => p.sku))];
   if (!skus.length) return;
   try {
-    await checkMgIndexedAts(skus);
+    // Storefront availability also applies to products outside the N41 report.
+    const indexed = skus.filter(sku => mgAtsTargets.has(sku));
+    const others = skus.filter(sku => !mgAtsTargets.has(sku));
+    for (let i = 0; i < others.length; i += MG_SALABLE_BATCH) {
+      const batch = others.slice(i, i + MG_SALABLE_BATCH);
+      const { quantities } = await callMagento("salableQty", { skus: batch });
+      if (seq !== mgRequestSeq) return;
+      for (const sku of batch) if (!mgFreshSalable.has(sku)) recordMgSalable(sku, quantities[sku]);
+      forgetMgSkuList();
+    }
+    if (indexed.length) await checkMgIndexedAts(indexed);
     if (seq !== mgRequestSeq) return;
     renderMgProducts();
     renderMgAvailControls();
@@ -667,7 +678,7 @@ function createMgStatusSwitch(product, { onSaved = null } = {}) {
     try {
       const saved = await callMagento("update", { sku: product.sku, changes: { status: next, inStock: next === 1, ...(product.type === "grouped" ? {} : { qty: next === 1 ? 99 : 0 }) } });
       Object.assign(product, pickMgSummary(applyMgGroups(saved)));
-      mgSalable.set(product.sku, saved.salableQty ?? null);
+      recordMgSalable(product.sku, saved.salableQty ?? null);
       // Enabling or disabling can change what's available — this row's
       // group and items included — so the table is redrawn.
       absorbMgProduct(product);
@@ -1293,7 +1304,7 @@ async function openMagentoPane(sku) {
     const full = applyMgGroups(await callMagento("product", { sku }));
     if (mgPane?.saved.sku !== sku) return;
     mgPane = makeMgPaneState(full, false);
-    mgSalable.set(sku, full.salableQty ?? null);
+    recordMgSalable(sku, full.salableQty ?? null);
   } catch (err) {
     if (mgPane?.saved.sku !== sku) return;
     mgPane.loading = false;
@@ -1537,7 +1548,7 @@ async function saveMagentoPane() {
       saved = applyMgGroups(await callMagento("update", { sku, changes: fields }));
       absorbMgProduct(saved);
       forgetMgSkuList();
-      mgSalable.set(sku, saved.salableQty ?? null);
+      recordMgSalable(sku, saved.salableQty ?? null);
       const row = mgPage.items.find(p => p.sku === sku);
       if (row) Object.assign(row, pickMgSummary(saved));
     }

@@ -31,7 +31,7 @@ async function pages(request: RequestMagento, path: string, fields: string, filt
     const batch = await Promise.all(Array.from({ length: Math.min(3, last - page + 1) }, (_, i) => get(page + i)));
     for (const body of batch) rows.push(...(body.items ?? []));
   }
-  if (rows.length !== total || new Set(rows.map(row => row.id ?? row.entity_id)).size !== total) {
+  if (rows.length !== total || new Set(rows.map(row => path === "/inventory/source-items" ? JSON.stringify([row.sku, row.source_code]) : row.id ?? row.entity_id)).size !== total) {
     throw new Error(`Magento's ${path} list changed while reading it. Retry the sync.`);
   }
   return rows;
@@ -48,20 +48,8 @@ function prepack(value: unknown): number | null {
   return Number.isSafeInteger(total) && total > 0 ? total : null;
 }
 
-export async function planN41Inventory(request: RequestMagento, styles: StyleAts[], targeted = false) {
-  const products = [];
-  if (targeted) {
-    const names = [...new Set(styles.map(style => skuKey(style.style_no)))];
-    // Each style expands into four Magento filters. Keep the encoded URL
-    // below the store's request-line limit.
-    for (let i = 0; i < names.length; i += 2) {
-      const filters: Array<[string, string, string]> = names.slice(i, i + 2).flatMap(style =>
-        ["", "ST"].flatMap(suffix => [["sku", style + suffix, "eq"], ["sku", style + suffix + "-%", "like"]] as Array<[string, string, string]>));
-      products.push(...await pages(request, "/products", productFields, filters, "entity_id", 100));
-    }
-  } else {
-    products.push(...await pages(request, "/products", productFields, [], "entity_id", 500));
-  }
+export async function planN41Inventory(request: RequestMagento, styles: StyleAts[]) {
+  const products = await pages(request, "/products", productFields, [], "entity_id", 500);
   const byStyle = new Map<string, StyleAts[]>();
   for (const style of styles) {
     const id = `${skuKey(style.style_no)}|${key(style.color)}`;
@@ -89,7 +77,7 @@ export async function planN41Inventory(request: RequestMagento, styles: StyleAts
   const skipped = { missingAts: 0, ambiguous: 0 };
   const catalog = [...new Map(products.map(p => [p.id, p])).values()];
   for (const product of catalog) {
-    if (product.type_id !== "simple") continue;
+    if (product.type_id !== "simple" || Number(product.status) !== 1) continue;
     const sku = skuKey(product.sku);
     const matches = new Set<StyleAts>();
     for (let i = sku.indexOf("-"); i > 0; i = sku.indexOf("-", i + 1)) {
@@ -115,26 +103,38 @@ export async function planN41Inventory(request: RequestMagento, styles: StyleAts
   return { targets, skipped };
 }
 
-export async function updateN41InventoryPlan(request: RequestMagento, styles: StyleAts[], saved: SavedTarget[], changedStyles: Array<{ styleNo: string; color: string }>) {
-  if (!saved.length) return { ...await planN41Inventory(request, styles), removed: [] };
-  const styleKey = (style: string, color: string) => `${skuKey(style)}|${key(color)}`;
-  const byStyle = new Map(styles.map(row => [styleKey(row.style_no, row.color), row]));
-  const indexed = new Set(saved.map(row => styleKey(row.styleNo, row.color)));
-  const changed = new Set(changedStyles.map(row => styleKey(row.styleNo, row.color)));
-  const added = styles.filter(row => {
-    const id = styleKey(row.style_no, row.color);
-    return changed.has(id) && !indexed.has(id) && row.n41_ats !== null;
-  });
-  const plan = await planN41Inventory(request, added, true);
-  const removed = [];
-  for (const target of saved) {
-    const row = byStyle.get(styleKey(target.styleNo, target.color));
-    if (!row || row.n41_ats === target.units) continue;
-    if (row.n41_ats === null) { removed.push(target.sku); continue; }
-    const packs = Math.max(0, Math.floor(row.n41_ats / target.packSize));
-    plan.targets.push({ ...target, units: row.n41_ats, packs });
+// On-order packs belong in Qty, but only complete N41 ATS packs can be sold.
+function stockTarget(packs: number, open: number) {
+  return { quantity: packs + open, status: packs > 0 ? 1 : 0 };
+}
+
+export async function updateN41InventoryPlan(request: RequestMagento, styles: StyleAts[], saved: SavedTarget[], salable: Record<string, number> = {}) {
+  // An unchanged report can still require a write after orders, manual edits,
+  // or a failed import. Read live stock in bulk, then recheck before writing.
+  const [plan, stock, reserved, sources] = await Promise.all([
+    planN41Inventory(request, styles),
+    websiteStock(request),
+    openPacks(request),
+    pages(request, "/inventory/source-items", "items[sku,source_code,quantity,status],total_count", [], "sku", 500),
+  ]);
+  const live = new Map<string, { quantity: number; status: number } | null>();
+  for (const source of sources) {
+    if (!stock.sources.has(source.source_code)) continue;
+    live.set(source.sku, live.has(source.sku) ? null : source);
   }
-  return { ...plan, removed };
+  const previous = new Map(saved.map(target => [target.sku, target]));
+  const targets = plan.targets.filter(target => {
+    const old = previous.get(target.sku);
+    if (salable[target.sku] !== target.packs || !old || old.units !== target.units || old.packSize !== target.packSize ||
+        old.styleNo !== target.styleNo || old.color !== target.color || old.packs !== target.packs) return true;
+    const source = live.get(target.sku);
+    const { quantity, status } = stockTarget(target.packs, reserved.get(skuKey(target.sku)) ?? 0);
+    return !source || Number(source.quantity) !== quantity || Number(source.status) !== status;
+  });
+  const styleKey = (style: string, color: string) => JSON.stringify([skuKey(style), key(color)]);
+  const cleared = new Set(styles.filter(row => row.n41_ats === null).map(row => styleKey(row.style_no, row.color)));
+  const removed = saved.filter(t => cleared.has(styleKey(t.styleNo, t.color))).map(t => t.sku);
+  return { ...plan, targets, removed };
 }
 
 export async function n41ChangedOrderSkus(request: RequestMagento, since: string) {
@@ -186,7 +186,7 @@ export async function syncN41InventoryBatch(request: RequestMagento, targets: Ta
   if (!Array.isArray(targets) || targets.length < 1 || targets.length > 50 ||
       targets.some(t => !t || typeof t.sku !== "string" || !t.sku.trim() || !Number.isSafeInteger(t.packs) || t.packs < 0) ||
       new Set(targets.map(t => skuKey(t.sku))).size !== targets.length) {
-    throw new Error("Send 1–50 unique Magento SKUs with nonnegative whole ATS packs.");
+    throw new Error("Send 1ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œ50 unique Magento SKUs with nonnegative whole ATS packs.");
   }
   const plain = targets.map(t => t.sku).filter(sku => !sku.includes(","));
   const filters: Array<[string, string, string]> = targets.filter(t => t.sku.includes(",")).map(t => ["sku", t.sku, "eq"]);
@@ -214,9 +214,8 @@ export async function syncN41InventoryBatch(request: RequestMagento, targets: Ta
       continue;
     }
     const open = reserved.get(skuKey(sku)) ?? 0;
-    const quantity = packs + open;
-    if (!Number.isFinite(quantity) || quantity < 0) { errors.push({ sku, error: "Invalid Magento quantity." }); continue; }
-    const status = quantity >= 1 ? 1 : 0;
+    const { quantity, status } = stockTarget(packs, open);
+    if (!Number.isSafeInteger(quantity) || quantity < 0) { errors.push({ sku, error: "Invalid Magento quantity." }); continue; }
     const changed = Number(source.quantity) !== quantity || Number(source.status) !== status;
     planned.push({ sku, packs, open, source_code: source.source_code, quantity, status, changed });
   }

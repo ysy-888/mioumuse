@@ -136,6 +136,11 @@ async function syncAtsToMagento(atsAt, changedStyles, task) {
   if (verified.size) {
     task.update({ msg: "Checking Magento Salable Qty for the affected SKUs…" });
     await checkMgIndexedAts([...verified]);
+    for (const { sku, packs } of targets) {
+      if (!verified.has(sku)) continue;
+      const actual = mgFreshSalable.has(sku) ? mgSalable.get(sku) : null;
+      if (actual !== packs) errors.push({ sku, error: `Expected ${packs} salable packs, Magento returned ${actual ?? "unknown"}.` });
+    }
   }
   if (targets.length) void loadMgIndex({ force: true });
   if (errors.length) {

@@ -8,10 +8,7 @@
  * A product's own conditions:
  *   Simple   Enabled, Salable Qty above 0, In Stock
  *   Grouped  Enabled, In Stock (a group has no qty)
- * Salable Qty is what the store sells by, but Magento gives it one SKU at a
- * time, so it's read behind the catalog, only for items that pass the rest
- * (nothing else can be available, and it's never above Qty). Until it's read,
- * or if it can't be, Qty ≥ 1 stands in.
+ * Missing salable data stays unknown until Magento supplies it.
  * And the grouping:
  *   Simple   only shows through its group, so it's available only when its
  *            group is Enabled and In Stock too (an item in no group, or in
@@ -56,6 +53,12 @@ let mgAtsCheck = { running: false, problem: "" };
 let mgAtsSnapshot = null;
 let mgAtsTargets = new Map();
 
+function recordMgSalable(sku, value) {
+  mgSalable.set(sku, value ?? null);
+  if (Number.isFinite(value)) mgFreshSalable.add(sku);
+  else mgFreshSalable.delete(sku);
+}
+
 function useMgAtsSnapshot(snapshot) {
   if (!snapshot || (mgAtsSnapshot && Date.parse(snapshot.ats_at) < Date.parse(mgAtsSnapshot.ats_at))) return;
   const newImport = snapshot.ats_at !== mgAtsSnapshot?.ats_at;
@@ -65,8 +68,7 @@ function useMgAtsSnapshot(snapshot) {
   if (newImport) mgFreshSalable.clear();
   Object.entries(snapshot.salable ?? {}).forEach(([sku, value]) => {
     if (typeof value !== "number" || !Number.isFinite(value) || (!newerCheck && mgFreshSalable.has(sku))) return;
-    mgSalable.set(sku, value);
-    mgFreshSalable.add(sku);
+    recordMgSalable(sku, value);
   });
 }
 
@@ -217,8 +219,7 @@ async function checkMgIndexedAts(skus, ordersAt = null) {
   if (error) throw new Error(error.message);
   if (mgAtsSnapshot?.ats_at !== atsAt) return;
   Object.entries(fresh).forEach(([sku, value]) => {
-    mgSalable.set(sku, value);
-    mgFreshSalable.add(sku);
+    recordMgSalable(sku, value);
   });
   mgAtsSnapshot = { ...mgAtsSnapshot, salable: { ...mgAtsSnapshot.salable, ...fresh },
     checked_at: wanted.length ? new Date().toISOString() : mgAtsSnapshot.checked_at,
@@ -309,18 +310,12 @@ function mgOwnConditions(sku) {
   if (!r) return { ok: null, reasons: ["Not checked yet"] };
   const reasons = [];
   let unknown = false;
-  if (r.status !== 1) reasons.push("Disabled");
-  if (r.type === "simple") {
-    if (r.qty === null || r.qty === undefined) unknown = true;
-    else if (r.qty < 1) reasons.push(`Qty ${r.qty}`);
-    return { ok: reasons.length ? false : unknown ? null : true, reasons };
-  }
+  if (r.status == null) unknown = true;
+  else if (r.status !== 1) reasons.push("Disabled");
   if (r.type !== "grouped") {
     const salable = mgSalable.get(sku);
-    if (typeof salable === "number") {
-      if (salable <= 0) reasons.push(`ATS ${salable}`);
-    } else if (r.qty === null || r.qty === undefined) unknown = true;
-    else if (r.qty < 1) reasons.push(`Qty ${r.qty}`);
+    if (!mgFreshSalable.has(sku) || !Number.isFinite(salable)) unknown = true;
+    else if (salable <= 0) reasons.push(`Salable Qty ${salable}`);
   }
   if (r.inStock === false) reasons.push("Out of Stock");
   else if (r.inStock === null || r.inStock === undefined) unknown = true;
@@ -394,6 +389,10 @@ function mgAtsComparison(product) {
   if (!target) return { state: "unknown", message: "No saved N41 ATS prepack target for this SKU." };
   const { units, packSize, packs: expected } = target;
   const ats = mgSalable.get(product.sku);
+  if (expected === 0 && product.inStock === true) {
+    return { state: "mismatch", units, packSize, expected, actual: ats,
+      message: "N41 has no complete packs. Magento Stock Status should be Out of Stock." };
+  }
   if (!mgFreshSalable.has(product.sku) || typeof ats !== "number" || !Number.isFinite(ats)) {
     return { state: "pending", message: "Waiting for a fresh Magento ATS (Salable Quantity)." };
   }

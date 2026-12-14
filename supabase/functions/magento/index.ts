@@ -1984,7 +1984,7 @@ const actions: Record<string, (p: any) => Promise<unknown>> = {
     };
   },
 
-  async n41InventoryPlan({ atsAt, changedStyles, _n41Client }) {
+  async n41InventoryPlan({ atsAt, _n41Client }) {
     if (typeof atsAt !== "string" || !Number.isFinite(Date.parse(atsAt))) throw new UserError("Select a saved N41 ATS import.");
     const rows = [];
     for (let from = 0; ; from += 500) {
@@ -1995,9 +1995,9 @@ const actions: Record<string, (p: any) => Promise<unknown>> = {
       if (data.length < 500) break;
     }
     if (!rows.length) throw new UserError("No N41 ATS rows found for this import.");
-    const { data: snapshot, error } = await _n41Client.from("n41_magento_ats").select("targets").maybeSingle();
+    const { data: snapshot, error } = await _n41Client.from("n41_magento_ats").select("targets,salable").maybeSingle();
     if (error) throw new Error(error.message);
-    return updateN41InventoryPlan(mg, rows, snapshot?.targets ?? [], changedStyles ?? []);
+    return updateN41InventoryPlan(mg, rows, snapshot?.targets ?? [], snapshot?.salable ?? {});
   },
 
   async n41InventoryChangedOrders({ since }) {

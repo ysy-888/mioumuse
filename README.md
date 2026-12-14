@@ -563,7 +563,10 @@ filtering and sorting, so it stays quick on a big catalog.
 - **Enabled / Disabled switch** also saves stock: Simple items become In Stock
   with Qty 99 when enabled, or Out of Stock with Qty 0 when disabled. Grouped
   parents only change status and Stock Status; their children are unchanged.
-- **ATS mismatches** compares N41 ATS in garment units with Magento ATS in
+- **N41 ATS import** sets Magento Qty to complete N41 packs plus open Magento
+  order packs. Zero complete packs forces Out of Stock even with orders
+  outstanding. A salable discrepancy never increases Qty by itself.
+- **ATS mismatches** also flags In Stock items with zero target packs. It compares N41 ATS in garment units with Magento ATS in
   prepacks: expected packs = max(0, floor(N41 ATS / pack size)). The pack size
   is the sum of Magento's `prepack` ratio (for example `3,2,1` = 6); the
   corresponding sizes are in `prepack_code` (`S,M,L`). These usually live on
@@ -593,12 +596,13 @@ filtering and sorting, so it stays quick on a big catalog.
   visible (Catalog, Search) and their Simple items (colours) are "Not
   Visible Individually", so:
   - a **Simple item** is available when it's Enabled, Salable Qty is above
-    0 and In Stock (Qty ≥ 1 stands in until Salable Qty is read, or if it can't be),
+    0 and Stock Status is In Stock,
     *and* its group is Enabled and In Stock — an item in no group, or in an
     unavailable group, doesn't show;
   - a **Grouped style** is available when it's Enabled and In Stock (it has
     no qty), *and* at least one of its items is available.
-  The column says Available / Not available and why not ("ATS 0", "Group
+  Missing Salable Qty stays unknown unless another condition rules out availability.
+  The column says Available / Not available and why not ("Salable Qty 0", "Group
   T2846 is Disabled", "No available items", "Not in a group"). It's worked
   out from a brief index of the whole catalog (every product's status,
   visibility, qty and Stock Status — loaded with the tab and on Refresh,
