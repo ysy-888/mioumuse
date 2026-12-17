@@ -808,6 +808,8 @@ async function exportShootPdf(id, order = "") {
       header > div:first-child { flex: 0 1 auto; min-width: 0; }
       header h1 { white-space: normal; overflow-wrap: anywhere; }
       header .meta { flex: none; margin-left: auto; }
+      .need-sample-pills .sample-check.is-unavailable:not(.is-on), .sp-sample.is-none { color: #d3d6db; }
+      .need-sample-pills .is-unavailable:not(.is-on) .need-sample-box { border-color: #737a84; }
       .need-sample-pills .sample-check.is-available { border-color: #aeb6c0; background: #fff; }
       .need-sample-pills .sample-check.is-on { background: #e0e5eb; border-color: #a6afbb; color: #202833; }
       .shoot-details { display: flex; gap: 14px; margin: 0; }
@@ -939,7 +941,7 @@ const SHOOT_PHOTO_PAGE_CSS = `
   .sp-line { display: flex; align-items: center; gap: 6px; }
   .sp-style { white-space: nowrap; font-size: 12px; font-weight: 700; letter-spacing: 0.02em; }
   .sp-sample { padding: 1px 6px; border-radius: 5px; background: #eef0f3; color: #4b5563; font-size: 9px; font-weight: 700; letter-spacing: 0.04em; white-space: nowrap; }
-  .sp-sample.is-none { background: white; border: 1px dashed #bdc3ca; color: #9aa0a8; font-weight: 500; }
+  .sp-sample.is-none { background: white; border: 1px dashed #bdc3ca; font-weight: 500; }
   .sp-color { margin-top: 1px; color: #6b7280; font-size: 9.5px; letter-spacing: 0.06em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 `;
 
