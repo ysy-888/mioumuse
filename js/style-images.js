@@ -247,7 +247,7 @@ function buildStyleImageIndex(entries) {
   const index = new Map();
   entries.forEach(({ path, slot }) => {
     if (path.slice(0, -1).some(isSkippedImageFolder)) return;
-    const parsed = parseModelPhotoPath(path, styleImageFolders[slot].structured);
+    const parsed = parseModelPhotoPath(path, styleImageFolders[slot]?.structured ?? false);
     if (!parsed) return;
     const { color, num } = resolveImageColor(parsed.style, parsed.color, parsed.num);
     const key = styleImageKey(parsed.style, color);
