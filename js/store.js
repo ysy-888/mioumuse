@@ -2231,12 +2231,26 @@ async function undoCgCompletion(id) {
 
 // ── Photoshoots ──────────────────────────────────────────────────────────────
 
+/**
+ * Per-style checks on a shoot: flag on a member style → the list that holds
+ * the same tick for set options (not members). Photocard = its card is
+ * printed; confirmed = ticked off before the shoot (the phone view).
+ */
+const SHOOT_STYLE_FLAGS = { photocard: "photocardOptions", confirmed: "confirmOptions" };
+
 function removeDeletedShootMembers(shoot) {
   if (shoot.status !== "planned") return shoot;
   const keep = s => !deletedStyleKeys.has(styleKey(s.styleNo, s.color));
   shoot.styles = shoot.styles.filter(keep);
   shoot.photocardOptions = shoot.photocardOptions.filter(keep);
+  shoot.confirmOptions = shoot.confirmOptions.filter(keep);
   return shoot;
+}
+
+function normalizeShootOptions(list) {
+  return (Array.isArray(list) ? list : [])
+    .filter(option => typeof option?.styleNo === "string" && option.styleNo.trim() && typeof option.color === "string")
+    .map(({ styleNo, color }) => ({ styleNo: styleNo.trim(), color: color.trim() }));
 }
 
 function normalizePhotoshoot(raw) {
@@ -2250,14 +2264,14 @@ function normalizePhotoshoot(raw) {
     notes: String(raw?.notes ?? ""),
     status: raw?.status === "complete" ? "complete" : "planned",
     completedAt: String(raw?.completedAt ?? ""),
-    photocardOptions: (Array.isArray(raw?.photocardOptions) ? raw.photocardOptions : [])
-      .filter(option => typeof option?.styleNo === "string" && option.styleNo.trim() && typeof option.color === "string")
-      .map(({ styleNo, color }) => ({ styleNo: styleNo.trim(), color: color.trim() })),
+    photocardOptions: normalizeShootOptions(raw?.photocardOptions),
+    confirmOptions: normalizeShootOptions(raw?.confirmOptions),
     styles: (Array.isArray(raw?.styles) ? raw.styles : [])
       .map(s => ({
         styleNo: String(s?.styleNo ?? "").trim(),
         color: String(s?.color ?? "").trim(),
         photocard: s?.photocard === true,
+        confirmed: s?.confirmed === true,
       }))
       .filter(s => {
         const key = styleKey(s.styleNo, s.color);
@@ -2280,6 +2294,7 @@ function photoshootRowToInput(row) {
     completedAt: row.completed_at,
     styles: row.styles,
     photocardOptions: Array.isArray(row.styles) ? row.styles.find(item => Array.isArray(item?.photocardOptions))?.photocardOptions : [],
+    confirmOptions: Array.isArray(row.styles) ? row.styles.find(item => Array.isArray(item?.confirmOptions))?.confirmOptions : [],
   };
 }
 
@@ -2293,8 +2308,11 @@ function photoshootToRow(shoot) {
     notes: shoot.notes,
     status: shoot.status,
     completed_at: shoot.completedAt || null,
-    // Keep option checks in the existing JSONB column without adding shoot members.
-    styles: shoot.photocardOptions.length ? [...shoot.styles, { photocardOptions: shoot.photocardOptions }] : shoot.styles,
+    // Keep option checks in the existing JSONB column without adding shoot members
+    // (one extra item with no styleNo, which normalizePhotoshoot drops from styles).
+    styles: shoot.photocardOptions.length || shoot.confirmOptions.length
+      ? [...shoot.styles, { photocardOptions: shoot.photocardOptions, confirmOptions: shoot.confirmOptions }]
+      : shoot.styles,
   };
 }
 
@@ -2384,34 +2402,46 @@ function savePhotoshootEdit(id, edit) {
 async function updatePhotoshoot(id, patch) {
   const shoot = await savePhotoshootEdit(id, current => {
     if (!Array.isArray(patch.styles)) return patch;
-    const printed = new Set([...current.styles.filter(style => style.photocard), ...current.photocardOptions]
-      .map(style => styleKey(style.styleNo, style.color)));
+    // Each check carries over, also onto a set option that has now joined the shoot.
     const members = new Set(patch.styles.map(style => styleKey(style.styleNo, style.color)));
-    return {
-      ...patch,
-      styles: patch.styles.map(style => ({ ...style, photocard: printed.has(styleKey(style.styleNo, style.color)) })),
-      photocardOptions: current.photocardOptions.filter(option => !members.has(styleKey(option.styleNo, option.color))),
-    };
+    const next = { ...patch, styles: patch.styles };
+    for (const [flag, optionsKey] of Object.entries(SHOOT_STYLE_FLAGS)) {
+      const ticked = new Set([...current.styles.filter(style => style[flag]), ...current[optionsKey]]
+        .map(style => styleKey(style.styleNo, style.color)));
+      next.styles = next.styles.map(style => ({ ...style, [flag]: ticked.has(styleKey(style.styleNo, style.color)) }));
+      next[optionsKey] = current[optionsKey].filter(option => !members.has(styleKey(option.styleNo, option.color)));
+    }
+    return next;
   });
   await ensureOnShootList(shoot.styles, shoot.status === "planned");
   return shoot;
 }
 
 function setPhotoshootPhotocards(id, rows, printed) {
+  return setPhotoshootFlag(id, rows, "photocard", printed);
+}
+
+/**
+ * Tick or untick a per-style shoot check (SHOOT_STYLE_FLAGS) on these rows.
+ * A set option isn't a shoot member, so its tick lives in the flag's options list.
+ */
+function setPhotoshootFlag(id, rows, flag, on) {
+  const optionsKey = SHOOT_STYLE_FLAGS[flag];
+  if (!optionsKey) throw new Error(`Unknown shoot check: ${flag}`);
   const selected = new Map(rows.map(row => [styleKey(row.styleNo, row.color), row]));
   return savePhotoshootEdit(id, shoot => {
-    const options = new Map(shoot.photocardOptions.map(option => [styleKey(option.styleNo, option.color), option]));
+    const options = new Map(shoot[optionsKey].map(option => [styleKey(option.styleNo, option.color), option]));
     const styles = shoot.styles.map(style => {
       const key = styleKey(style.styleNo, style.color);
       if (!selected.delete(key)) return style;
-      return { ...style, photocard: printed };
+      return { ...style, [flag]: on };
     });
     for (const [key, { styleNo, color, setOption }] of selected) {
       if (!setOption) continue;
-      if (printed) options.set(key, { styleNo, color });
+      if (on) options.set(key, { styleNo, color });
       else options.delete(key);
     }
-    return { styles, photocardOptions: [...options.values()] };
+    return { styles, [optionsKey]: [...options.values()] };
   });
 }
 

@@ -1369,6 +1369,7 @@ function getShootSetOptions(shoot) {
 
   const options = new Map();
   const printed = new Set((shoot.photocardOptions ?? []).map(option => styleKey(option.styleNo, option.color)));
+  const confirmed = new Set((shoot.confirmOptions ?? []).map(option => styleKey(option.styleNo, option.color)));
   const seen = new Set();
   if (!monthsByPiece.size) return options;
   for (const line of getAllPoLines()) {
@@ -1382,7 +1383,7 @@ function getShootSetOptions(shoot) {
     seen.add(key);
     const family = styleFamilyKey(piece);
     if (!options.has(family)) options.set(family, []);
-    options.get(family).push({ styleNo: style.styleNo, color: style.color, setOption: true, poKind: line.kind, photocard: printed.has(key) });
+    options.get(family).push({ styleNo: style.styleNo, color: style.color, setOption: true, poKind: line.kind, photocard: printed.has(key), confirmed: confirmed.has(key) });
   }
   return options;
 }

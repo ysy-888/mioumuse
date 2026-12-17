@@ -157,8 +157,15 @@ const mobileShoots = (() => {
     }
     const shoot = getPhotoshootById(id);
     if (!shoot) return go("list");
-    root.append(el("h2", "", getPhotoshootTitle(shoot)));
+    // Before the shoot: tick each style off as confirmed. After: photocard printed.
+    const complete = shoot.status === "complete";
+    const flag = complete ? "photocard" : "confirmed";
+    const flagLabel = complete ? "Photocard" : "Confirm";
+    const title = el("div", "ms-title");
+    title.append(el("h2", "", getPhotoshootTitle(shoot)), button("☰  Styles", () => openList(), "ms-list-btn"));
+    root.append(title);
     const rows = getShootPaneBlocks(shoot, sets).flat(2);
+    let visible = [];
     const chips = el("div", "ms-chips");
     const reset = () => { index = 0; render(); };
     for (const {key, label, count} of countSampleStatuses(rows)) {
@@ -168,7 +175,8 @@ const mobileShoots = (() => {
       }, "", samples.has(key)));
     }
     const options = el("div", "ms-chips");
-    for (const [key, label] of [["all","All"],["true","Printed"],["false","Unprinted"]]) {
+    const filterLabels = complete ? ["Printed", "Unprinted"] : ["Confirmed", "Unconfirmed"];
+    for (const [key, label] of [["all","All"],["true",filterLabels[0]],["false",filterLabels[1]]]) {
       options.append(button(label, () => { printed = key; reset(); }, "", printed === key));
     }
     options.append(button("Sets", () => { sets = !sets; reset(); }, "", sets));
@@ -180,8 +188,8 @@ const mobileShoots = (() => {
     const deck = el("section", "ms-deck");
     root.append(chips, options, search, deck);
     function draw() {
-      const visible = rows.filter(s => (!samples.size || samples.has(findStyle(s.styleNo, s.color)?.sampleStatus ?? "")) &&
-        (printed === "all" || (s.photocard === true) === (printed === "true")) &&
+      visible = rows.filter(s => (!samples.size || samples.has(findStyle(s.styleNo, s.color)?.sampleStatus ?? "")) &&
+        (printed === "all" || (s[flag] === true) === (printed === "true")) &&
         (!query.trim() || shootStyleMatches(s, query.trim().toLowerCase())));
       deck.replaceChildren();
       if (!visible.length) {
@@ -212,35 +220,110 @@ const mobileShoots = (() => {
       const last = el("div", "ms-line");
       const check = el("input", "");
       check.type = "checkbox";
-      check.checked = row.photocard === true;
-      check.onchange = async () => {
+      check.checked = row[flag] === true;
+      const save = async (on, linger = 0) => {
         check.disabled = true;
-        try { await setPhotoshootPhotocards(shoot.id, [row], check.checked); }
+        // linger: let the double-tap tick finish showing before the card redraws
+        try { await Promise.all([setPhotoshootFlag(shoot.id, [row], flag, on), new Promise(r => setTimeout(r, linger))]); }
         catch (error) { showIndicator(error.message, "error"); }
         render();
       };
-      const label = el("label", "", "Photocard");
+      check.onchange = () => save(check.checked);
+      const label = el("label", "ms-check", flagLabel);
       label.prepend(check);
       last.append(createShootTypePill(row.styleNo, row.color), label);
+      card.classList.toggle("is-checked", check.checked);
       card.append(frame, name, details, last);
       const nav = el("div", "ms-nav");
       const move = delta => { index += delta; draw(); };
       const prev = button("‹  Prev", () => move(-1)), next = button("Next  ›", () => move(1));
       prev.disabled = !index;
       next.disabled = index === visible.length - 1;
-      const count = el("span", "", (index + 1) + " / " + visible.length);
+      const count = button((index + 1) + " / " + visible.length, () => openList(), "ms-count");
       count.setAttribute("aria-live", "polite");
+      count.setAttribute("aria-label", "Style " + (index + 1) + " of " + visible.length + ". Open the style list");
       nav.append(prev, count, next);
       deck.append(card, nav);
-      let start;
+
+      // A double tap on the picture or card ticks the box (it never unticks: use the box for that).
+      let ticked = 0;
+      const tick = () => {
+        if (Date.now() - ticked < 600) return; // the phone's own dblclick after a touch double tap
+        ticked = Date.now();
+        const pop = el("span", "ms-pop", "✓");
+        pop.setAttribute("aria-hidden", "true");
+        pop.onanimationend = () => pop.remove();
+        frame.append(pop);
+        if (check.checked || check.disabled) return;
+        check.checked = true;
+        card.classList.add("is-checked");
+        save(true, 650);
+      };
+      const onControl = target => target.closest("input, label, button, a");
+      let start, lastTap = 0;
       card.ontouchstart = e => { start = e.touches.length === 1 ? e.touches[0] : null; };
       card.ontouchcancel = () => { start = null; };
       card.ontouchend = e => {
         if (!start || e.touches.length) return;
         const dx = e.changedTouches[0].clientX - start.clientX;
         const dy = e.changedTouches[0].clientY - start.clientY;
-        if (Math.abs(dx) > 44 && Math.abs(dx) > Math.abs(dy) * 1.4) move(dx < 0 ? 1 : -1);
+        if (Math.abs(dx) > 44 && Math.abs(dx) > Math.abs(dy) * 1.4) return move(dx < 0 ? 1 : -1);
+        if (Math.abs(dx) > 12 || Math.abs(dy) > 12 || onControl(e.target)) return;
+        if (e.timeStamp - lastTap < 350) {
+          lastTap = 0;
+          e.preventDefault(); // no click or zoom from the second tap
+          tick();
+        } else lastTap = e.timeStamp;
       };
+      card.ondblclick = e => { if (!onControl(e.target)) tick(); }; // a mouse, or a phone that sends one
+    }
+
+    // The styles now showing, in a panel from the side: tap one to jump to it.
+    function openList() {
+      root.querySelector(".ms-drawer")?.remove();
+      root.querySelector(".ms-shade")?.remove();
+      const shade = el("div", "ms-shade");
+      const panel = el("nav", "ms-drawer");
+      panel.setAttribute("aria-label", "Styles");
+      const close = () => {
+        shade.classList.remove("is-open");
+        panel.classList.remove("is-open");
+        setTimeout(() => { shade.remove(); panel.remove(); }, 200);
+      };
+      const head = el("div", "ms-drawer-head");
+      const done = visible.filter(r => r[flag] === true).length;
+      head.append(el("strong", "", visible.length + " styles · " + done + " " + (complete ? "printed" : "confirmed")),
+        button("✕", close, "ms-close"));
+      head.lastChild.setAttribute("aria-label", "Close");
+      const list = el("div", "ms-drawer-list");
+      visible.forEach((r, i) => {
+        const item = button("", () => { index = i; close(); draw(); }, "ms-drawer-item" + (i === index ? " is-current" : ""));
+        if (i === index) item.setAttribute("aria-current", "true");
+        const thumb = el("span", "ms-thumb");
+        mobilePhotoKey(r).then(key => {
+          const url = photos.get(key);
+          if (!url) return;
+          const img = el("img", "");
+          img.alt = "";
+          img.loading = "lazy";
+          img.src = url;
+          thumb.append(img);
+        });
+        const text = el("span", "ms-drawer-text");
+        text.append(el("strong", "", r.styleNo), el("small", "", r.color));
+        item.append(el("span", "ms-drawer-no", String(i + 1)), thumb, text);
+        if (r[flag] === true) item.append(el("span", "ms-tick", "✓"));
+        list.append(item);
+      });
+      if (!visible.length) list.append(el("p", "ms-drawer-empty", "No matching styles."));
+      shade.onclick = close;
+      panel.append(head, list);
+      root.append(shade, panel);
+      requestAnimationFrame(() => {
+        shade.classList.add("is-open");
+        panel.classList.add("is-open");
+        list.querySelector(".is-current")?.scrollIntoView({ block: "center" });
+      });
     }
     search.oninput = () => { query = search.value; index = 0; draw(); };
     draw();
