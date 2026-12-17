@@ -770,6 +770,8 @@ function renderNeedTable() {
   // Places on this page, so a group cut by the page break still closes at the edge.
   const setPlace = groupPlaces(pageRows, setOf);
   const familyPlace = groupPlaces(pageRows, familyOf);
+  const gridPhotoOnly = !cols.includes("image");
+  if (gridPhotoOnly) cols.push("image");
   tbody.replaceChildren(...pageRows.map(r => {
     const key = styleKey(r.styleNo, r.color);
     const tr = document.createElement("tr");
@@ -801,7 +803,10 @@ function renderNeedTable() {
           td.appendChild(cb);
           break;
         }
-        case "image": td.appendChild(createStyleThumb(r.styleNo, r.color)); break;
+        case "image":
+          if (gridPhotoOnly) td.className = "grid-only-photo";
+          td.appendChild(createStyleThumb(r.styleNo, r.color));
+          break;
         case "styleNo": {
           const wrap = document.createElement("span");
           wrap.className = "need-style-number";
@@ -1173,7 +1178,7 @@ function shootShownColumns() {
   const drop = new Set(view.hidden);
   const section = document.querySelector("#shootPane .shoot-styles-section");
   if (!isShootPaneDocked()) ["avail", "notes"].forEach(c => drop.add(c));
-  else if (section?.clientWidth) {
+  else if (section?.clientWidth && !section.closest(".photo-grid")) {
     const css = getComputedStyle(section);
     const width = section.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
     // What the columns still showing need, at their least, with a gap each.
@@ -1865,7 +1870,30 @@ async function swapShootStyleColor(id, style, toColor, select) {
 
 // ── Init ─────────────────────────────────────────────────────────────────────
 
+function initShootLayout() {
+  const buttons = document.querySelectorAll("#shootLayout button");
+  const key = "shootStyleLayout";
+  function apply(layout) {
+    document.getElementById("needTableWrap").classList.toggle("photo-grid", layout === "grid");
+    document.getElementById("shootDock").classList.toggle("photo-grid", layout === "grid");
+    buttons.forEach(button => {
+      const active = button.dataset.layout === layout;
+      button.classList.toggle("active", active);
+      button.setAttribute("aria-pressed", String(active));
+    });
+  }
+  let saved;
+  try { saved = localStorage.getItem(key); } catch {}
+  apply(saved === "table" ? "table" : "grid");
+  buttons.forEach(button => button.addEventListener("click", () => {
+    apply(button.dataset.layout);
+    if (isShootPaneDocked() && shootShownColumns().join() !== shootPaneColumns.join()) applyShootColumns();
+    try { localStorage.setItem(key, button.dataset.layout); } catch {}
+  }));
+}
+
 function initPhotoshoots() {
+  initShootLayout();
   needPageSize = readTablePageSize("needTable");
   // The Shoot cell menu closes on any click elsewhere, Esc, or a scroll.
   document.addEventListener("click", closeShootMenu);
