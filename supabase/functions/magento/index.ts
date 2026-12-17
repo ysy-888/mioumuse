@@ -85,7 +85,7 @@
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { n41ChangedOrderSkus, syncN41InventoryBatch, updateN41InventoryPlan } from "./n41-inventory.ts";
+import { n41ChangedOrderSkus, repairZeroBalances, syncN41InventoryBatch, updateN41InventoryPlan } from "./n41-inventory.ts";
 
 // The store's address only — anything from "/rest" on (pasted from an API
 // URL) is dropped, so "https://shop.com/rest/V1" still works.
@@ -2002,6 +2002,16 @@ const actions: Record<string, (p: any) => Promise<unknown>> = {
 
   async n41InventoryChangedOrders({ since }) {
     return n41ChangedOrderSkus(mg, since);
+  },
+
+  async n41RepairZero({ skus, atsAt, _n41Client }) {
+    if (!Array.isArray(skus) || !skus.length || skus.length > 20) throw new UserError("Invalid zero balance batch.");
+    const { data, error } = await _n41Client.from("n41_magento_ats").select("ats_at,targets,salable").single();
+    if (error || !data || Date.parse(data.ats_at) !== Date.parse(atsAt)) throw new UserError("ATS import changed. Refresh inventory.");
+    const wanted = new Set(skus);
+    const targets = data.targets.filter((t: {sku:string; packs:number}) =>
+      wanted.has(t.sku) && t.packs > 0 && !t.sku.includes(",") && data.salable[t.sku] === 0);
+    return targets.length ? await repairZeroBalances(mg, targets, data.ats_at) : [];
   },
 
   async n41InventoryBatch({ targets }) {

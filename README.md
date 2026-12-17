@@ -566,7 +566,12 @@ filtering and sorting, so it stays quick on a big catalog.
 - **N41 ATS import** uses complete packs plus the measured difference between
   source and salable quantities after two stable positive reads. For restocks
   and zero balances it uses open order packs. Zero target packs force Out of
-  Stock. Verification retries only reads and exports more than three errors.
+  Stock. After delayed verification, a persistent zero with no open packs
+  or recent order changes can be corrected one pack at a time, up to ten
+  extra source packs. The sync checks salable Qty twice at each step and
+  restores unverified adjustments if the source still matches its last write.
+  Releasing an old hold can change availability again. Reconcile against the
+  latest N41 report after any Magento reservation cleanup.
 - **ATS mismatches** also flags In Stock items with zero target packs. It compares N41 ATS in garment units with Magento ATS in
   prepacks: expected packs = max(0, floor(N41 ATS / pack size)). The pack size
   is the sum of Magento's `prepack` ratio (for example `3,2,1` = 6); the

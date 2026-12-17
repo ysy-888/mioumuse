@@ -117,7 +117,7 @@ async function syncAtsToMagento(atsAt, changedStyles, task) {
   task.update({ msg: "Syncing Magento inventory…", total: targets.length });
   const errors = [];
   const verified = new Set();
-  let changed = 0;
+  const changedSkus = new Set();
   for (let from = 0; from < targets.length; from += 100) {
     const batches = [targets.slice(from, from + 50), targets.slice(from + 50, from + 100)].filter(batch => batch.length);
     const results = await Promise.allSettled(batches.map(batch => callMagento("n41InventoryBatch", { targets: batch })));
@@ -126,7 +126,7 @@ async function syncAtsToMagento(atsAt, changedStyles, task) {
         for (const { sku } of batches[index]) errors.push({ sku, error: result.reason.message });
         return;
       }
-      changed += result.value.items.filter(item => item.changed).length;
+      for (const item of result.value.items) if (item.changed) changedSkus.add(item.sku);
       result.value.items.forEach(item => verified.add(item.sku));
       errors.push(...result.value.errors);
     });
@@ -143,12 +143,21 @@ async function syncAtsToMagento(atsAt, changedStyles, task) {
       await checkMgIndexedAts(pending.map(t => t.sku));
       pending = pending.filter(t => !mgFreshSalable.has(t.sku) || mgSalable.get(t.sku) !== t.packs);
     }
+    const zeros = pending.filter(t => t.packs > 0 && mgFreshSalable.has(t.sku) && mgSalable.get(t.sku) === 0);
+    for (let i = 0; i < zeros.length; i += 20) {
+      const skus = zeros.slice(i, i + 20).map(t => t.sku);
+      task.update({ msg: "Matching zero salable balances to N41 ATS…" });
+      const repaired = await callMagento("n41RepairZero", { atsAt, skus });
+      for (const item of repaired) if (item.quantity !== item.packs) changedSkus.add(item.sku);
+      await checkMgIndexedAts(skus);
+    }
     for (const { sku, packs } of targets) {
       if (!verified.has(sku)) continue;
       const actual = mgFreshSalable.has(sku) ? mgSalable.get(sku) : null;
       if (actual !== packs) errors.push({ sku, error: `Expected ${packs} salable packs, Magento returned ${actual ?? "unknown"}.` });
     }
   }
+  const changed = changedSkus.size;
   if (targets.length) void loadMgIndex({ force: true });
   if (errors.length) {
     if (errors.length > 3 && typeof downloadCsv === "function") {

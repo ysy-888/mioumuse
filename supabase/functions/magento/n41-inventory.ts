@@ -273,3 +273,89 @@ export async function syncN41InventoryBatch(request: RequestMagento, targets: Ta
   });
   return { items, errors, stockId: stock.stockId };
 }
+
+// Run only after normal writes and delayed salable verification. Magento masks
+// nonpositive balances as zero. Raise Qty one pack at a time until the offset
+// is observable, then use the exact remaining difference. Never stack retries.
+export async function repairZeroBalances(request: RequestMagento, targets: Target[], since: string,
+  pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))) {
+  if (!targets.length || targets.length > 20 || !Number.isFinite(Date.parse(since)) ||
+      targets.some(t => !Number.isSafeInteger(t.packs) || t.packs < 1 || !t.sku || t.sku.includes(",")) ||
+      new Set(targets.map(t => skuKey(t.sku))).size !== targets.length) throw Error("Invalid ATS repair batch.");
+  const stock = await websiteStock(request);
+  const query = search(1, 500, "items[sku,source_code,quantity,status],total_count",
+    [["sku", targets.map(t => t.sku).join(","), "in"]]);
+  const sources = async () => {
+    const data = await request("/inventory/source-items?" + query);
+    if (data.total_count !== data.items.length) throw Error("Incomplete source list.");
+    return data.items.filter((s: any) => stock.sources.has(s.source_code));
+  };
+  const changedOrders = async () => new Set((await n41ChangedOrderSkus(request, since)).skus.map(skuKey));
+  const balance = async (sku: string) => {
+    const qty = await request("/inventory/get-product-salable-quantity/" + encodeURIComponent(sku) + "/" + stock.stockId);
+    if (!Number.isSafeInteger(qty)) throw Error("Missing salable quantity.");
+    return qty as number;
+  };
+  const write = (items: any[]) => request("/inventory/source-items", {
+    method: "POST", body: JSON.stringify({ sourceItems: items.map(({sku, source_code, quantity}) =>
+      ({ sku, source_code, quantity, status: 1 })) }),
+  });
+  const [initial, open, recent] = await Promise.all([sources(), openPacks(request), changedOrders()]);
+  const work = targets.flatMap(({sku, packs}) => {
+    const rows = initial.filter((s:any) => s.sku === sku);
+    if (rows.length !== 1 || Number(rows[0].status) !== 1 || Number(rows[0].quantity) !== packs ||
+        open.get(skuKey(sku)) || recent.has(skuKey(sku))) return [];
+    return [{ sku, packs, source_code: rows[0].source_code, quantity: packs, sale: 0 }];
+  });
+  type Entry = typeof work[number];
+  const matches = (rows: any[], item: Entry) => {
+    const found = rows.filter(s => s.sku === item.sku);
+    return found.length === 1 && found[0].source_code === item.source_code &&
+      Number(found[0].quantity) === item.quantity && Number(found[0].status) === 1;
+  };
+  const read = async (items: Entry[]) => {
+    const values = new Map<string, number>();
+    for (let i = 0; i < items.length; i += 5) {
+      await Promise.all(items.slice(i, i+5).map(async item => values.set(item.sku, await balance(item.sku))));
+    }
+    return values;
+  };
+  const verified: Entry[] = [];
+  const maxAdjustment = 10;
+  const deadline = Date.now() + 105_000;
+  let pending = work;
+  try {
+    for (let step = 0; step <= maxAdjustment && pending.length; step++) {
+      const first = await read(pending);
+      await pause(1200);
+      const second = await read(pending);
+      const [rows, orders] = await Promise.all([sources(), changedOrders()]);
+      const updates: Entry[] = [];
+      for (const item of pending) {
+        const sale = second.get(item.sku)!;
+        if (!matches(rows, item) || orders.has(skuKey(item.sku)) || sale !== first.get(item.sku) ||
+            sale < item.sale || sale > item.packs) continue;
+        if (sale === item.packs) { verified.push(item); continue; }
+        if (Date.now() > deadline || step === maxAdjustment || (!step && sale !== 0)) continue;
+        const quantity = item.quantity + (sale === 0 ? 1 : item.packs - sale);
+        if (quantity > item.packs + maxAdjustment) continue;
+        item.sale = sale;
+        item.quantity = quantity;
+        updates.push(item);
+      }
+      pending = updates;
+      if (updates.length) {
+        await write(updates);
+        await pause(2500);
+      }
+    }
+  } finally {
+    const failed = work.filter(item => item.quantity !== item.packs && !verified.includes(item));
+    if (failed.length) {
+      const rows = await sources();
+      const undo = failed.filter(item => matches(rows, item)).map(item => ({...item, quantity:item.packs}));
+      if (undo.length) await write(undo);
+    }
+  }
+  return verified.map(({sku, packs, quantity}) => ({sku, packs, quantity}));
+}

@@ -48,6 +48,10 @@ async function verifyImport() {
       calls.push(action);
       if (action === "n41InventoryPlan") return { targets: [target], removed: [], skipped: { missingAts: 0, ambiguous: 0 } };
       if (action === "n41InventoryBatch") return { items: [{ sku, changed: false }], errors: [] };
+      if (action === "n41RepairZero") {
+        live = target.packs;
+        return [{sku, packs:live, quantity:live+1}];
+      }
       throw Error(action);
     },
     async saveMgAtsSnapshot() {},
@@ -60,6 +64,11 @@ async function verifyImport() {
   live = 1;
   await assert.rejects(sync(), /Expected 0 salable packs/);
   assert.equal(calls.length, 4, "salable mismatch must never trigger an extra stock write");
+  target.packs = 1;
+  live = 0;
+  assert.match(await sync(), /1 updated/);
+  assert.equal(calls.at(-1), "n41RepairZero");
+  assert.equal(app.mgSalable.get(sku), 1);
   console.log("ATS import verification passed");
 }
 verifyImport().catch(err => { console.error(err); process.exitCode = 1; });

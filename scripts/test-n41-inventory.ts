@@ -1,4 +1,4 @@
-import { updateN41InventoryPlan, syncN41InventoryBatch } from "../supabase/functions/magento/n41-inventory.ts";
+import { repairZeroBalances, updateN41InventoryPlan, syncN41InventoryBatch } from "../supabase/functions/magento/n41-inventory.ts";
 
 Deno.test("repeat ATS import repairs drift, preserves reservations and retries missing matches", async () => {
   const style = { style_no: "A", color: "RED", n41_ats: 13 };
@@ -92,4 +92,40 @@ Deno.test("correct both directions, skip moving stock and avoid repeat writes", 
     if (result.errors.length !== 1 || result.errors[0].sku !== "MOVING" ||
         rows.map(r => r.quantity).join() !== "31,33,75,10" || writes !== 1) throw Error(JSON.stringify(result));
   }
+});
+
+Deno.test("masked zeros converge without stacking, skip orders and restore unresolved balances", async () => {
+  const holds = [1, 3, 10, 99, 1, 1, 1];
+  const targets = holds.map((_, i) => ({sku: "SKU" + i, packs: i === 1 ? 2 : 1}));
+  const rows = targets.map(t => ({sku:t.sku, source_code:"default", status:1, quantity:t.packs}));
+  const list = (items:unknown[]) => ({items,total_count:items.length});
+  let writes = 0;
+  async function request(path:string, init?:RequestInit) {
+    if (path.startsWith("/inventory/get-product-salable-quantity/")) {
+      const i = Number(path.split("/")[3].slice(3));
+      return Math.max(0, rows[i].quantity - holds[i]);
+    }
+    switch (path.split("?")[0]) {
+      case "/inventory/stocks": return list([{stock_id:1,extension_attributes:{sales_channels:[{type:"website"}]}}]);
+      case "/inventory/stock-source-links": return list([{source_code:"default"}]);
+      case "/orders": return list([{entity_id:1,items:path.includes("updated_at")
+        ? [{sku:"SKU5"}, ...(writes ? [{sku:"SKU6"}] : [])] : [{sku:"SKU4",qty_ordered:1}]}]);
+      case "/inventory/source-items":
+        if (init?.method === "POST") {
+          writes++;
+          for (const item of JSON.parse(String(init.body)).sourceItems) {
+            if (["SKU4","SKU5"].includes(item.sku)) throw Error("order touched");
+            Object.assign(rows.find(r=>r.sku===item.sku)!,item);
+          }
+        }
+        return list(structuredClone(rows));
+      default: throw Error(path);
+    }
+  }
+  const run = (items:typeof targets) => repairZeroBalances(request,items,"2026-12-17T17:35:15Z",async()=>{});
+  const verified = await run(targets);
+  if (verified.length !== 3 || rows.map(r=>r.quantity).join() !== "2,5,11,1,1,1,1") throw Error(JSON.stringify(rows));
+  const before = writes;
+  await run(targets.slice(0,3));
+  if (writes !== before) throw Error("repeat repair inflated stock");
 });
