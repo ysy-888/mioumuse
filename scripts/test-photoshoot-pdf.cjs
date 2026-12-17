@@ -28,7 +28,8 @@ ctx.printHtml=async page=>{ html=page; };
 (async()=>{
   await ctx.exportShootPdf("1");
   assert.deepEqual([...html.matchAll(/class="meta-group-label">([^<]+)/g)].map(m=>m[1]),["Total","Sample"]);
-  assert.match(html,/Sample<\/b>.*Date<\/b>.*Model<\/b>.*Status<\/b>/);
+  assert.match(html,/<dl class="shoot-details">.*Date<\/dt>.*Type<\/dt>.*Model<\/dt>.*Status<\/dt>.*<\/dl>/);
+  assert.doesNotMatch(html, /<b>(Date|Type|Model|Status)<\/b>/);
   assert.equal((html.match(/class="sp-card has-photo"/g)||[]).length,7);
   assert.match(html,/sp-style">MMP1745<\/span><span class="sp-color">FADE BLACK/);
   assert.match(html,/data-month="JAN"/);
