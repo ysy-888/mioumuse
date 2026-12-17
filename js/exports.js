@@ -238,7 +238,16 @@ async function printReport({ fileTitle, title, titleLabel = "", subtitle = "", d
   // Photos come from the linked image folder, as small thumbnails.
   const thumbs = photos ? await loadReportThumbs(rows) : [];
 
-  const head = (photos ? "<th></th>" : "") + columns.map(c => `<th class="${c.className ?? ""}">${escapeReportHtml(c.label)}</th>`).join("");
+  // Use the same order for headings, cells and print widths.
+  if (photos) {
+    columns = [...columns];
+    columns.splice(columns[0]?.beforePhoto ? 1 : 0, 0, {
+      label: "", width: 72, cell: (_, i) => ({
+        className: "photo", html: thumbs[i] ? `<img src="${thumbs[i]}" alt="">` : '<div class="none"></div>',
+      }),
+    });
+  }
+  const head = columns.map(c => `<th class="${c.className ?? ""}">${escapeReportHtml(c.label)}</th>`).join("");
   /** Each row's place among neighbours with the same `keyOf` (two or more of them): "first" | "mid" | "last", or "". */
   const placesBy = keyOf => {
     const keys = rows.map(r => keyOf?.(r) ?? "");
@@ -252,15 +261,12 @@ async function printReport({ fileTitle, title, titleLabel = "", subtitle = "", d
   const groupPlace = placesBy(groupKey);
   const setPlace = placesBy(setKey);
   const rowHtml = (row, i) => {
-    const photo = photos
-      ? `<td class="photo">${thumbs[i] ? `<img src="${thumbs[i]}" alt="">` : '<div class="none"></div>'}</td>`
-      : "";
     const cells = columns.map(c => {
-      const cell = c.cell(row);
+      const cell = c.cell(row, i);
       const className = [cell.className, c.bracket ? "style-no" : ""].filter(Boolean).join(" ");
       return `<td class="${className}">${cell.html ?? escapeReportHtml(cell.text)}</td>`;
     }).join("");
-    return `<tr${setPlace[i] ? ` class="set-${setPlace[i]}"` : ""}>${photo}${cells}</tr>`;
+    return `<tr${setPlace[i] ? ` class="set-${setPlace[i]}"` : ""}>${cells}</tr>`;
   };
   // One <tbody> per style group (boxed, kept on one page); the rows between
   // groups share plain ones.
@@ -271,7 +277,7 @@ async function printReport({ fileTitle, title, titleLabel = "", subtitle = "", d
     if (last && (grouped ? groupPlace[i] !== "first" : !last.grouped)) last.html.push(rowHtml(row, i));
     else runs.push({ grouped, html: [rowHtml(row, i)] });
   });
-  const columnCount = columns.length + (photos ? 1 : 0);
+  const columnCount = columns.length;
   const gap = `<tbody class="gap"><tr><td colspan="${columnCount}"></td></tr></tbody>`;
   // Explicit pages for the shooting lists. Keep groups together where they
   // fit; a group larger than a page must be split to respect the row limit.
@@ -296,7 +302,7 @@ async function printReport({ fileTitle, title, titleLabel = "", subtitle = "", d
   // and of the larger photo heights on pages without the report header.
   // A column can set its own `width` (Need to Shoot's Notes, last, takes the room Description had).
   const columnWidths = { "Style #": 96, "Color": 140, "Type": 100, "Available": 104, "Shoot": 64, "Notes": 128, "Description": 208, "Sample": 64, "Shot": 34, "#": 32 };
-  const widths = [...(photos ? [72] : []), ...columns.map(c => c.width || columnWidths[c.label] || 80)];
+  const widths = columns.map(c => c.width || columnWidths[c.label] || 80);
   const totalWidth = widths.reduce((sum, width) => sum + width, 0);
   const colgroup = rowsPerPage ? `<colgroup>${widths.map(width => `<col style="width:${(width / totalWidth * 100).toFixed(6)}%">`).join("")}</colgroup>` : "";
   const tables = pages.map((page, p) => {
@@ -516,12 +522,15 @@ function reportStyleColumns(rows, { leadingSet = false } = {}) {
   };
 }
 
-function reportColorHtml(row) {
+function reportColorCount(row, includeSingle = false) {
   const count = getLiveColorCount(row.styleNo);
   const missingPhotos = count > 1 && isMissingColorPhoto(row.styleNo, row.color);
   const label = `${count} color options${missingPhotos ? " · This color is missing model photos" : ""}`;
-  const badge = count > 1 ? `<span class="color-count${missingPhotos ? " is-missing-photos" : ""}" aria-label="${label}">${count}</span>` : "";
-  return `<span class="report-color"><span class="color-count-slot">${badge}</span><span>${escapeReportHtml(row.color)}</span></span>`;
+  return count > 1 || (includeSingle && count === 1) ? `<span class="color-count${missingPhotos ? " is-missing-photos" : ""}" aria-label="${label}">${count}</span>` : "";
+}
+
+function reportColorHtml(row) {
+  return `<span class="report-color"><span class="color-count-slot">${reportColorCount(row)}</span><span>${escapeReportHtml(row.color)}</span></span>`;
 }
 
 /** A row's Available month as the pill (amber when it disagrees with the PO), "–" without one. */
@@ -584,9 +593,9 @@ const SHOOT_LIST_REPORT_CSS = `
   .report-style-number .set-tag { margin-left: 0; }
   table.shooting-list th.style-number-heading { padding-left: 48px; }
   table.shooting-list th.color-heading { padding-left: 35px; }
-  table.shooting-list td.photo:has(+ td.check) { padding-right: 2px; }
-  table.shooting-list td.photo:has(+ td.check) > :is(img, .none) { margin-left: auto; }
-  table.shooting-list td.check { text-align: left; padding-inline: 3px 0; }
+  table.shooting-list td.check { text-align: center; padding-inline: 2px; }
+  .po-line.type-icon { width: 21px; height: 18px; padding: 0; justify-content: center; flex: none; }
+  .type-icon svg { width: 13px; height: 13px; }
   .need-sample-pills { display: inline-flex; gap: 3px; }
   .need-sample-pills .sample-check { display: inline-flex; align-items: center; gap: 3px; padding: 2px 4px; border: 1px solid #c3c8cf; border-radius: 999px; color: #69717d; font-size: 9px; font-weight: 700; }
   .need-sample-pills .sample-check.is-unavailable { border: 1px dashed #bdc3ca; background: #fff; color: #737a84; }
@@ -619,9 +628,14 @@ function shootListReportCounts(rows) {
   }]));
 }
 
+function shootReportIcon(type) {
+  if (!type) return "";
+  return `<span class="po-line type-icon" role="img" aria-label="${escapeReportHtml(getShootReasonLabel(type))}" data-kind="${SHOOT_TYPE_PILL_KIND[type] ?? "other"}">${shootReasonIcon(type)}</span>`;
+}
+
 function shootListReportColumns(rows, { checkbox = false, method = false } = {}) {
   const cols = reportStyleColumns(rows, { leadingSet: true });
-  const shot = { label: "", width: 23, cell: () => ({ html: '<span role="img" aria-label="Shot checkbox">☐</span>', className: "check" }) };
+  const shot = { beforePhoto: true, label: "", width: 26, cell: () => ({ html: '<span role="img" aria-label="Shot checkbox">☐</span>', className: "check" }) };
   const shoot = { label: "Shoot", className: "center", cell: r => ({ html: reportMethodHtml(r, { iconOnly: true }), className: "center" }) };
   const sample = {
     label: "Sample Status", width: 154, className: "center",
@@ -631,7 +645,11 @@ function shootListReportColumns(rows, { checkbox = false, method = false } = {})
     ...(checkbox ? [shot] : []),
     { ...cols.styleNo, width: 146, className: "style-number-heading" },
     { ...cols.color, width: 160, className: "color-heading" },
-    sample, cols.availableIhd, cols.type,
+    sample, cols.availableIhd,
+    checkbox ? { label: "Type", width: rows.some(r => r.type === "recut" || r.type === "reshoot") ? 100 : 64, className: "center", cell: r => ({
+      html: (["newStyle", "newColor"].includes(r.type) ? shootReportIcon(r.type) : shootTypePillHtml(r.type)) || "–",
+      className: "center",
+    }) } : cols.type,
     ...(method ? [shoot] : []),
     { ...cols.notes, width: 195 },
   ];
@@ -777,6 +795,8 @@ async function exportShootPdf(id, order = "") {
       header > div:first-child { flex: 0 1 auto; min-width: 0; }
       header h1 { white-space: normal; overflow-wrap: anywhere; }
       header .meta { flex: none; margin-left: auto; }
+      .need-sample-pills .sample-check.is-available { border-color: #aeb6c0; background: #fff; }
+      .need-sample-pills .sample-check.is-on { background: #e0e5eb; border-color: #a6afbb; color: #202833; }
       .shoot-details { display: flex; gap: 14px; margin: 0; }
       .shoot-details dt { color: #687180; font-size: 9px; text-transform: uppercase; letter-spacing: .06em; font-weight: 600; }
       .shoot-details dd { margin: 3px 0 0; font-size: 12px; font-weight: 600; overflow-wrap: anywhere; min-width: 45px; }
@@ -861,10 +881,10 @@ function shootPhotoPagesHtml(shoot, rows, urls) {
     return `<div class="sp-card${url ? " has-photo" : ""}">
       <div class="sp-photo">${url ? `<img src="${url}" alt="">` : `<div class="sp-missing">No sample photo</div>`}</div>
       <div class="sp-label">
-        <div class="sp-line"><span class="sp-style">${escapeReportHtml(r.styleNo)}</span><span class="sp-color">${escapeReportHtml(r.color)}</span></div>
-        <div class="sp-line"><span class="sp-sample${sample ? "" : " is-none"}">${escapeReportHtml(sample || "No sample")}</span>
-          ${r.availableDate ? reportAvailableHtml(r) : ""}
-          <span class="sp-eta">ETA ${eta ? escapeReportHtml(formatReportDate(eta)) : "—"}</span></div>
+        <div class="sp-line"><span class="sp-style">${escapeReportHtml(r.styleNo)}</span><span class="sp-color">${escapeReportHtml(r.color)}</span>${reportColorCount(r, true)}</div>
+        <div class="sp-line">${shootReportIcon(r.type)}<span class="sp-sample${sample ? "" : " is-none"}">${escapeReportHtml(sample || "No sample")}</span>
+          <span class="sp-eta">${eta ? escapeReportHtml(formatReportDate(eta)) : "—"}</span>
+          ${r.availableDate ? reportAvailableHtml(r) : ""}</div>
       </div>
     </div>`;
   };
@@ -890,7 +910,7 @@ const SHOOT_PHOTO_PAGE_CSS = `
   .sp-grid { margin: 0 7px 7px; flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(${SHOOT_PHOTO_COLS}, minmax(0,1fr)); grid-template-rows: repeat(${SHOOT_PHOTO_ROWS}, minmax(0,1fr)); gap: 0.16in 0.16in; }
   .sp-cell { min-width: 0; min-height: 0; display: flex; }
   /* A set: its pieces top over bottom, on one tinted background, one SET pill on it. */
-  .sp-set { position: relative; display: grid; grid-auto-flow: column; grid-template-rows: repeat(${SHOOT_PHOTO_ROWS}, minmax(0,1fr)); gap: 0.16in 0.16in; background: #fcf0f5; box-shadow: 0 0 0 5px #fcf0f5, 0 0 0 6px #dfadc2; border-radius: 4px; }
+  .sp-set { position: relative; display: grid; grid-auto-flow: column; grid-template-rows: repeat(${SHOOT_PHOTO_ROWS}, minmax(0,1fr)); gap: 0.16in 0.16in; background: #f5f5f6; box-shadow: 0 0 0 5px #f5f5f6, 0 0 0 6px #d2d3d7; border-radius: 4px; }
   .sp-set-pill { position: absolute; z-index: 1; top: 0; left: 50%; transform: translate(-50%, -50%); padding: 1px 8px; border-radius: 9px; background: #fbe5ee; box-shadow: 0 0 0 2px #fff; color: #a3365f; font-size: 8.5px; font-weight: 700; letter-spacing: 0.08em; }
   .sp-card { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; border: 1px solid #d9dde2; border-radius: 5px; overflow: hidden; background: #fff; }
   .sp-photo { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; background: #fafafa; }
@@ -900,12 +920,13 @@ const SHOOT_PHOTO_PAGE_CSS = `
   .sp-card.has-photo .sp-label { background: #fff; border: 1px solid #cdd2d9; border-radius: 5px; margin-top: 4px; }
   .sp-card.has-photo { border: none; border-radius: 0; background: transparent; }
   .sp-card.has-photo .sp-photo { background: transparent; }
+  .sp-line .color-count { margin-left: auto; flex: none; font-size: 9px; line-height: 13px; }
   .sp-line + .sp-line { margin-top: 4px; }
   .sp-eta { margin-left: auto; font-size: 10px; color: #4b5563; white-space: nowrap; }
   .sp-line { display: flex; align-items: center; gap: 6px; }
   .sp-style { white-space: nowrap; font-size: 12px; font-weight: 700; letter-spacing: 0.02em; }
   .sp-sample { padding: 1px 6px; border-radius: 5px; background: #eef0f3; color: #4b5563; font-size: 9px; font-weight: 700; letter-spacing: 0.04em; white-space: nowrap; }
-  .sp-sample.is-none { background: none; color: #9aa0a8; font-weight: 500; }
+  .sp-sample.is-none { background: white; border: 1px dashed #bdc3ca; color: #9aa0a8; font-weight: 500; }
   .sp-color { margin-top: 1px; color: #6b7280; font-size: 9.5px; letter-spacing: 0.06em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 `;
 
