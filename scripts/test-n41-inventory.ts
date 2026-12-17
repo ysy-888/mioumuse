@@ -31,7 +31,7 @@ Deno.test("repeat ATS import repairs drift, preserves reservations and retries m
   held = 2;
   const mismatch = await updateN41InventoryPlan(request, [style], [target], { "A-RED": 1 });
   await syncN41InventoryBatch(request, mismatch.targets);
-  if (source.quantity !== 3 || writes !== 1) throw Error("salable variance changed on-order Qty");
+  if (Number(source.quantity) !== 4 || Number(writes) !== 2) throw Error("measured reservation mismatch");
   for (const units of [-12, 0, 5]) {
     const zero = { ...target, units, packs: 0 };
     const report = [{ ...style, n41_ats: units }];
@@ -52,4 +52,44 @@ Deno.test("repeat ATS import repairs drift, preserves reservations and retries m
   if (!(await plan()).targets.length) throw Error("stock status drift missed");
   const cleared = await updateN41InventoryPlan(request, [{ ...style, n41_ats: null }], [target]);
   if (cleared.targets.length || cleared.removed[0] !== target.sku) throw Error("blank ATS treated as zero");
+});
+
+Deno.test("correct both directions, skip moving stock and avoid repeat writes", async () => {
+  const targets = [
+    { sku: "MMP1745-BLACK", packs: 30 },
+    { sku: "MMP623-DENIM", packs: 33 },
+    { sku: "MMP623-FADE BLACK", packs: 74 },
+    { sku: "MOVING", packs: 10 },
+  ];
+  const rows = targets.map(({ sku }, i) => ({ sku, quantity: [30, 34, 74, 10][i], status: 1, source_code: "default" }));
+  let reads = 0;
+  let writes = 0;
+  const list = (items: unknown[]) => ({ items, total_count: items.length });
+  async function request(path: string, init?: RequestInit) {
+    if (path.startsWith("/inventory/get-product-salable-quantity/")) {
+      const sku = decodeURIComponent(path.split("/")[3]);
+      if (sku === "MOVING") return 10 - ++reads;
+      return rows.find(r => r.sku === sku)!.quantity - (sku === "MMP623-DENIM" ? 0 : 1);
+    }
+    switch (path.split("?")[0]) {
+      case "/products": return list(rows.map(({ sku }) => ({ sku, type_id: "simple", status: 1 })));
+      case "/orders": return list([{ entity_id: 1, items: [{ sku: targets[1].sku, qty_ordered: 1 }] }]);
+      case "/inventory/stocks": return list([{ stock_id: 1, extension_attributes: { sales_channels: [{ type: "website" }] } }]);
+      case "/inventory/stock-source-links": return list([{ source_code: "default" }]);
+      case "/inventory/source-items":
+        if (init?.method === "POST") {
+          writes++;
+          for (const item of JSON.parse(String(init.body)).sourceItems) {
+            Object.assign(rows.find(r => r.sku === item.sku)!, item);
+          }
+        }
+        return list(structuredClone(rows));
+      default: throw Error(path);
+    }
+  }
+  for (let i = 0; i < 2; i++) {
+    const result = await syncN41InventoryBatch(request, targets);
+    if (result.errors.length !== 1 || result.errors[0].sku !== "MOVING" ||
+        rows.map(r => r.quantity).join() !== "31,33,75,10" || writes !== 1) throw Error(JSON.stringify(result));
+  }
 });

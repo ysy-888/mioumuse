@@ -198,7 +198,10 @@ export async function syncN41InventoryBatch(request: RequestMagento, targets: Ta
   ]);
   if (catalog.total_count > 200 || before.total_count > 500) throw new Error("Magento returned too many results for this inventory batch.");
   const errors: Array<{ sku: string; error: string }> = [];
-  const planned = [];
+  // Only an active, positive balance exposes the source-to-salable offset.
+  // Out-of-stock products may return zero regardless of their reservations.
+  const candidates = [];
+
   for (const { sku, packs } of targets) {
     const products = (catalog.items ?? []).filter((p: any) => skuKey(p.sku) === skuKey(sku));
     if (products.length !== 1 || products[0].type_id !== "simple" || Number(products[0].status) !== 1) {
@@ -214,14 +217,54 @@ export async function syncN41InventoryBatch(request: RequestMagento, targets: Ta
       continue;
     }
     const open = reserved.get(skuKey(sku)) ?? 0;
-    const { quantity, status } = stockTarget(packs, open);
-    if (!Number.isSafeInteger(quantity) || quantity < 0) { errors.push({ sku, error: "Invalid Magento quantity." }); continue; }
+    candidates.push({ sku, packs, open, source });
+  }
+  const measured = candidates.filter(({ source, packs }) =>
+    packs > 0 && Number(source.status) === 1 && Number(source.quantity) > 0);
+  async function balances() {
+    const values = new Map<string, number>();
+    const queue = measured.slice();
+    await Promise.all(Array.from({ length: Math.min(5, queue.length) }, async () => {
+      while (queue.length) {
+        const { sku } = queue.pop()!;
+        try {
+          const value = await request(`/inventory/get-product-salable-quantity/${encodeURIComponent(sku)}/${stock.stockId}`);
+          if (Number.isSafeInteger(value)) values.set(sku, value);
+        } catch {
+          // Missing reads must never be treated as zero.
+        }
+      }
+    }));
+    return values;
+  }
+  const first = await balances();
+  if (measured.length) await new Promise(resolve => setTimeout(resolve, 750));
+  const second = await balances();
+  const latest = measured.length ? await getSources() : before;
+  const planned = [];
+  for (const { sku, packs, open, source } of candidates) {
+    const current = (latest.items ?? []).filter((row: any) => row.sku === sku && stock.sources.has(row.source_code));
+    const balance = second.get(sku);
+    const active = packs > 0 && Number(source.status) === 1 && Number(source.quantity) > 0;
+    if ((active && (balance === undefined || balance !== first.get(sku))) ||
+        (source.quantity !== undefined && (current.length !== 1 || current[0].source_code !== source.source_code ||
+          Number(current[0].quantity) !== Number(source.quantity) || Number(current[0].status) !== Number(source.status))) ||
+        (source.quantity === undefined && current.length)) {
+      errors.push({ sku, error: "Magento inventory changed or could not be confirmed. Retry after stock settles." });
+      continue;
+    }
+    const offset = balance !== undefined && balance > 0 ? Number(source.quantity) - balance : open;
+    const { quantity, status } = stockTarget(packs, offset);
+    if (!Number.isSafeInteger(quantity) || quantity < 0 || (packs > 0 && quantity === 0)) {
+      errors.push({ sku, error: "Invalid Magento quantity." });
+      continue;
+    }
     const changed = Number(source.quantity) !== quantity || Number(source.status) !== status;
     planned.push({ sku, packs, open, source_code: source.source_code, quantity, status, changed });
   }
   const writes = planned.filter(p => p.changed).map(({ sku, source_code, quantity, status }) => ({ sku, source_code, quantity, status }));
   if (writes.length) await request("/inventory/source-items", { method: "POST", body: JSON.stringify({ sourceItems: writes }) });
-  const after = writes.length ? await getSources() : before;
+  const after = writes.length ? await getSources() : latest;
   const items = planned.filter(p => {
     const actual = (after.items ?? []).find((row: any) => row.sku === p.sku && row.source_code === p.source_code);
     if (actual && Number(actual.quantity) === p.quantity && Number(actual.status) === p.status) return true;

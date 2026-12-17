@@ -563,9 +563,10 @@ filtering and sorting, so it stays quick on a big catalog.
 - **Enabled / Disabled switch** also saves stock: Simple items become In Stock
   with Qty 99 when enabled, or Out of Stock with Qty 0 when disabled. Grouped
   parents only change status and Stock Status; their children are unchanged.
-- **N41 ATS import** sets Magento Qty to complete N41 packs plus open Magento
-  order packs. Zero complete packs forces Out of Stock even with orders
-  outstanding. A salable discrepancy never increases Qty by itself.
+- **N41 ATS import** uses complete packs plus the measured difference between
+  source and salable quantities after two stable positive reads. For restocks
+  and zero balances it uses open order packs. Zero target packs force Out of
+  Stock. Verification retries only reads and exports more than three errors.
 - **ATS mismatches** also flags In Stock items with zero target packs. It compares N41 ATS in garment units with Magento ATS in
   prepacks: expected packs = max(0, floor(N41 ATS / pack size)). The pack size
   is the sum of Magento's `prepack` ratio (for example `3,2,1` = 6); the

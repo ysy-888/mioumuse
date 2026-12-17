@@ -43,7 +43,7 @@ async function verifyImport() {
   let live = 0;
   const calls = [];
   const app = vm.createContext({
-    mgFreshSalable: new Set(), mgSalable: new Map(),
+    setTimeout: fn => fn(), mgFreshSalable: new Set(), mgSalable: new Map(),
     async callMagento(action) {
       calls.push(action);
       if (action === "n41InventoryPlan") return { targets: [target], removed: [], skipped: { missingAts: 0, ambiguous: 0 } };

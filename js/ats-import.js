@@ -123,7 +123,7 @@ async function syncAtsToMagento(atsAt, changedStyles, task) {
     const results = await Promise.allSettled(batches.map(batch => callMagento("n41InventoryBatch", { targets: batch })));
     results.forEach((result, index) => {
       if (result.status === "rejected") {
-        errors.push({ sku: batches[index][0].sku, error: result.reason.message });
+        for (const { sku } of batches[index]) errors.push({ sku, error: result.reason.message });
         return;
       }
       changed += result.value.items.filter(item => item.changed).length;
@@ -135,7 +135,14 @@ async function syncAtsToMagento(atsAt, changedStyles, task) {
   await saveMgAtsSnapshot(atsAt, targets.filter(target => verified.has(target.sku)), removed);
   if (verified.size) {
     task.update({ msg: "Checking Magento Salable Qty for the affected SKUs…" });
-    await checkMgIndexedAts([...verified]);
+    // Retry reads only. A new order after a write must never trigger a top-up.
+    let pending = targets.filter(t => verified.has(t.sku));
+    for (const delay of [0, 2000, 5000]) {
+      if (!pending.length) break;
+      if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+      await checkMgIndexedAts(pending.map(t => t.sku));
+      pending = pending.filter(t => !mgFreshSalable.has(t.sku) || mgSalable.get(t.sku) !== t.packs);
+    }
     for (const { sku, packs } of targets) {
       if (!verified.has(sku)) continue;
       const actual = mgFreshSalable.has(sku) ? mgSalable.get(sku) : null;
@@ -144,6 +151,9 @@ async function syncAtsToMagento(atsAt, changedStyles, task) {
   }
   if (targets.length) void loadMgIndex({ force: true });
   if (errors.length) {
+    if (errors.length > 3 && typeof downloadCsv === "function") {
+      downloadCsv("Magento ATS errors " + atsAt, ["SKU", "Error"], errors.map(e => [e.sku, e.error]));
+    }
     const details = errors.slice(0, 3).map(({ sku, error }) => `${sku} (${error})`).join(", ");
     throw new Error(`${changed.toLocaleString()} updated. ${errors.length.toLocaleString()} errors. ${details}`);
   }
