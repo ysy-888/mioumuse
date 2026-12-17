@@ -19,6 +19,7 @@
 
 let needReasonFilter = "all";   // "all" | a type (SHOOT_REASONS key)
 let shootPhotocardFilter = "all";
+const shootSampleFilters = new Set();
 let shootShowAllSets = false;
 let shootFilter = "all";        // "all" | "planned" | "complete"
 let needSelectedKeys = new Set();
@@ -1386,14 +1387,25 @@ function getShootSetOptions(shoot) {
   return options;
 }
 
-function renderShootCounts(styles, hasShootStyles) {
+function renderShootCounts(styles, hasShootStyles, visibleStyles) {
   const box = document.getElementById("shootPaneCounts");
   if (!box) return;
   box.hidden = !hasShootStyles;
-  document.getElementById("shootPaneTotals").replaceChildren(...createStyleCountTotals(styles));
+  document.getElementById("shootPaneTotals").replaceChildren(...createStyleCountTotals(visibleStyles));
   document.getElementById("shootPaneSampleCounts").replaceChildren(...countSampleStatuses(styles).map(({ key, label, count }) => {
-    const item = document.createElement("span");
+    const item = document.createElement("button");
+    item.type = "button";
     item.className = "shoot-sample-count";
+    item.setAttribute("aria-pressed", String(shootSampleFilters.has(key)));
+    item.title = "Filter by " + label + ". Select multiple statuses or click again to remove.";
+    item.addEventListener("click", () => {
+      const shoot = getPhotoshootById(paneShootId);
+      if (!shoot) return;
+      if (shootSampleFilters.has(key)) shootSampleFilters.delete(key);
+      else shootSampleFilters.add(key);
+      renderShootPane(shoot);
+      document.querySelector('#shootPaneSampleCounts [data-sample="' + key + '"]')?.focus({ preventScroll: true });
+    });
     item.dataset.sample = key;
     if (!count) item.classList.add("is-zero");
     item.append(Object.assign(document.createElement("b"), { textContent: String(count) }), ` ${label}`);
@@ -1411,8 +1423,8 @@ function renderShootPane(shoot) {
     shoot.status === "complete" && shoot.completedAt ? `Completed ${formatShootDateMd(shoot.completedAt)}` : "",
   ].filter(Boolean).join(" · ");
   const blocks = getShootPaneBlocks(shoot);
-  renderShootCounts(blocks.flat(2), shoot.styles.length > 0);
   const visible = filterShootPaneBlocks(shoot, blocks);
+  renderShootCounts(blocks.flat(2), shoot.styles.length > 0, visible.flat(2));
   if (getCurrentAppView() === "photoshoots") setActiveSearchQuery(getShootSearchQuery());
   const notes = document.getElementById("shootPaneNotes");
   if (notes) {
@@ -1486,10 +1498,13 @@ function filterShootPaneBlocks(shoot, blocks = getShootPaneBlocks(shoot)) {
       .map(block => block.filter(set => set.some(s => shootStyleMatches(s, q))))
       .filter(block => block.length);
   }
-  if (shootPhotocardFilter !== "all") {
+  if (shootPhotocardFilter !== "all" || shootSampleFilters.size) {
     const printed = shootPhotocardFilter === "true";
     blocks = blocks.map(block => block
-      .map(set => set.filter(style => (style.photocard === true) === printed))
+      .map(set => set.filter(style => {
+        if (shootPhotocardFilter !== "all" && (style.photocard === true) !== printed) return false;
+        return !shootSampleFilters.size || shootSampleFilters.has(findStyle(style.styleNo, style.color)?.sampleStatus ?? "");
+      }))
       .filter(set => set.length))
       .filter(block => block.length);
   }
@@ -1764,6 +1779,7 @@ function openShootPane(id) {
   closeStylePane();
   setShootPaneDocked(getCurrentAppView() === "photoshoots");
   const changed = paneShootId !== shoot.id;
+  if (changed) shootSampleFilters.clear();
   paneShootId = shoot.id;
   renderShootPane(shoot);
   closeShootPaneMenu();

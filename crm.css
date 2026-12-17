@@ -8756,10 +8756,13 @@ body:has(#stylePane:not([hidden])) #posTableWrap > .table-scroll-y { margin-righ
 .shoot-count-total span { font-size: 10.5px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #4b5563; }
 .shoot-count-divider { align-self: stretch; width: 1px; background: #d4d8dd; }
 .shoot-sample-counts { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.shoot-sample-count { padding: 2px 9px; border: 1px solid #d4d8dd; border-radius: 999px; background: #fff; white-space: nowrap; font-weight: 600; letter-spacing: 0.02em; }
+.shoot-sample-count { cursor: pointer; font: inherit; color: inherit; padding: 2px 9px; border: 1px solid #d4d8dd; border-radius: 999px; background: #fff; white-space: nowrap; font-weight: 600; letter-spacing: 0.02em; }
 .shoot-sample-count b { font-weight: 700; color: #111; font-variant-numeric: tabular-nums; }
 .shoot-sample-count.is-zero { color: #9aa0a8; border-style: dashed; }
 .shoot-sample-count.is-zero b { color: #9aa0a8; }
+.shoot-sample-count:hover { border-color: #486da1; }
+.shoot-sample-count[aria-pressed="true"] { color: white; background: #305583; border: 1px solid #305583; }
+.shoot-sample-count[aria-pressed="true"] b { color: inherit; }
 
 /* The sample status pills are centered in their column. */
 .shoot-style-sample { display: flex; align-items: center; justify-content: center; }

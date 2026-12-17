@@ -762,10 +762,14 @@ function shootStylesInOrder(shoot, order) {
 async function exportShootPdf(id, order = "") {
   const shoot = getPhotoshootById(id);
   if (!shoot) return;
+  const visible = filterShootPaneBlocks(shoot).flat(2);
+  if (!visible.length) {
+    showIndicator("No styles match the current filters.", "error");
+    return;
+  }
   const orderLabel = SHOOT_PDF_ORDERS[order] ?? "";
-  const ordered = orderLabel
-    ? shootStylesInOrder(shoot, order).map(s => styleExportFields(s.styleNo, s.color))
-    : getShootExportRows(shoot);
+  const styles = orderLabel ? shootStylesInOrder({ ...shoot, styles: visible }, order) : visible;
+  const ordered = styles.map(s => styleExportFields(s.styleNo, s.color));
   const rows = groupBySet(ordered).flat();
 
   let extraHtml = "";
