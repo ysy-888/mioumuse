@@ -13394,7 +13394,7 @@ body.is-po-detail-open .toolbar { display: none !important; }
 .photo-grid #needTable th[data-col="select"]::after { content: "Select all"; margin-left: 8px; }
 .photo-grid #needTableBody, .photo-grid #shootPaneStyles {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 256px), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
   gap: 16px;
   max-width: none;
 }
@@ -13432,8 +13432,6 @@ body.is-po-detail-open .toolbar { display: none !important; }
 /* The table keeps the extra fields. Need to Shoot uses shoot controls in place of Photocard. */
 .photo-grid #needTableBody tr.clickable-row > td:not([data-col="select"], [data-col="image"], [data-col="styleNo"], [data-col="color"], [data-col="available"], [data-col="sample"], [data-col="type"], [data-col="shoot"]),
 .photo-grid #shootPaneStyles .shoot-style-notes,
-.photo-grid .shoot-style-ihd-date,
-.photo-grid .po-color-dates > :not(:first-child),
 .photo-grid .style-thumb.is-sample::before { display: none; }
 .photo-grid .style-thumb.is-sample { border: 1px solid var(--border); }
 .photo-grid :is([data-col="styleNo"], .shoot-style-name) {
@@ -13441,6 +13439,7 @@ body.is-po-detail-open .toolbar { display: none !important; }
 }
 .photo-grid :is([data-col="color"], .shoot-style-row > .need-color-cell) { grid-area: color; }
 .photo-grid .need-color-cell { grid-template-columns: auto minmax(0, 1fr); gap: 4px; }
+.photo-grid :is(.po-color-dates, .shoot-style-avail) { flex-direction: row; align-items: center; gap: 5px; }
 .photo-grid :is([data-col="available"], .shoot-style-avail) { grid-area: month; justify-self: start; }
 .photo-grid :is([data-col="sample"], .shoot-style-sample) { grid-area: samples; justify-self: end; }
 .photo-grid :is([data-col="type"], .shoot-style-type) { grid-area: type; }
