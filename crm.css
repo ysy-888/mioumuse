@@ -13452,7 +13452,7 @@ body.is-po-detail-open .toolbar { display: none !important; }
 .photo-grid .need-sample-box { display: none; }
 .photo-grid .need-sample-pills .sample-check.is-on { background: #374151; color: white; border-color: #374151; }
 .photo-grid #needTable td > .style-shoot-cell { max-width: 100%; flex-wrap: wrap; justify-content: flex-end; }
-.photo-grid .shoot-photocard::after { content: "Photocard"; margin-left: 6px; font-size: 12px; }
+.photo-grid .shoot-photocard::after { content: attr(data-label); margin-left: 6px; font-size: 12px; }
 .photo-grid :is(#needTableBody tr.clickable-row, #shootPaneStyles .shoot-style-row):is(:hover, .is-pane-open, :has(.row-select:checked)) {
   border-color: #7396c8; box-shadow: 0 0 0 1px #7396c8;
 }
@@ -13505,7 +13505,23 @@ body:has(> #mobileShoots:not([hidden])) > :not(#mobileShoots, #loginScreen, #toa
 .ms-chips { display: flex; gap: 5px; margin-bottom: 7px; }
 #mobileShoots .ms-chips button { flex: 1; min-height: 36px; border-radius: 10px; background: white; border: 1px solid #dce0e6; font-size: clamp(11px,3.3vw,14px); font-weight: 600; }
 #mobileShoots .ms-chips button[aria-pressed="true"] { background: #263d5d; border-color: #263d5d; color: white; }
-.ms-search { width: 100%; border-radius: 10px; padding: 8px 12px; background: white; border: 1px solid #dce0e6; font: inherit; font-size: 16px; margin-bottom: 10px; }
+.ms-search-wrap { position: relative; margin-bottom: 10px; }
+.ms-search { width: 100%; border-radius: 10px; padding: 8px 44px 8px 12px; background: white; border: 1px solid #dce0e6; font: inherit; font-size: 16px; }
+.ms-search::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; } /* ours below, on every phone */
+#mobileShoots .ms-search-clear { position: absolute; right: 2px; top: 50%; transform: translateY(-50%); width: 40px; min-height: 40px; display: grid; place-items: center; color: #63738a; font-size: 16px; }
+#mobileShoots .ms-search-clear[hidden] { display: none; }
+
+/* SET: a pink chip by the Style # (as on the shoot's photo pages); opens the set */
+.ms-style-no { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+#mobileShoots .ms-set-chip, .ms-setbar .ms-set-chip {
+  display: inline-grid; place-items: center; min-height: 26px; padding: 0 10px; border-radius: 13px;
+  background: #fbe5ee; color: #a3365f; font-size: 12px; font-weight: 700; letter-spacing: .08em;
+}
+#mobileShoots button.ms-set-chip[aria-pressed="true"] { background: #a3365f; color: white; }
+.ms-setbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; padding: 4px 4px 4px 10px; border-radius: 12px; background: #fbe5ee; color: #6e2442; font-size: 14px; font-weight: 600; }
+.ms-setbar-text { display: flex; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
+.ms-setbar .ms-set-chip { background: #a3365f; color: white; flex: none; min-height: 22px; }
+#mobileShoots .ms-setbar-back { flex: none; padding: 0 12px; min-height: 36px; border-radius: 10px; background: white; color: #6e2442; font-size: 14px; }
 .ms-card { touch-action: pan-y pinch-zoom; background: white; border-radius: 15px; border: 1px solid #dce0e6; overflow: hidden; padding-bottom: 6px; }
 .ms-frame { display: grid; place-items: center; text-align: center; background: #edf0f4; color: #536278; height: clamp(180px, calc(100dvh - 420px), 620px); padding: 0 24px; margin-bottom: 6px; user-select: none; }
 .ms-frame:has(img) { padding: 0; grid-template: 100% / 100%; }

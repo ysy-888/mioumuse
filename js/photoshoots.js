@@ -1163,6 +1163,18 @@ const SHOOT_VIEW_COLUMNS = [
 const SHOOT_LEAD_COLS = "24px 40px";
 const SHOOT_END_COL = "24px";
 const SHOOT_PHOTOCARD_COLUMN = { col: "photocard", label: "Photocard", width: "72px" };
+
+/**
+ * The tick each style gets in a shoot (the "photocard" column, its filter and
+ * the phone view): Confirm before the shoot, Photocard (card printed) once
+ * it's complete. Saved with setPhotoshootFlag.
+ */
+function shootCheckFlag(shoot) {
+  return shoot?.status === "complete" ? "photocard" : "confirmed";
+}
+function shootCheckLabel(shoot) {
+  return shoot?.status === "complete" ? "Photocard" : "Confirm";
+}
 /** Lead + end columns, the 12px gaps around them, and the group boxes' edges. */
 const SHOOT_FIXED_WIDTH = 24 + 40 + 72 + 24 + 4 * 12 + 24;
 
@@ -1215,7 +1227,7 @@ function layoutShootColumns() {
     const span = (text, className = "") => Object.assign(document.createElement("span"), { textContent: text, className });
     const shoot = paneShootId && getPhotoshootById(paneShootId);
     const headOf = c => {
-      if (c === "photocard") return span(byCol.get(c).label, "shoot-photocard");
+      if (c === "photocard") return span(shootCheckLabel(shoot), "shoot-photocard");
       if (!SHOOT_SORTS[c] || !shoot) return span(byCol.get(c).label, `shoot-head-${c}`);
       // Available, Style, Sample and Type sort the shoot; the arrow shows when it's in that order.
       const dir = shootSortDir(shoot, c);
@@ -1423,6 +1435,11 @@ function renderShootPane(shoot) {
     shoot.model,
     shoot.status === "complete" && shoot.completedAt ? `Completed ${formatShootDateMd(shoot.completedAt)}` : "",
   ].filter(Boolean).join(" · ");
+  const checkFilters = document.getElementById("shootPhotocardFilters");
+  if (checkFilters) {
+    checkFilters.querySelector("span").textContent = shootCheckLabel(shoot);
+    checkFilters.setAttribute("aria-label", shootCheckLabel(shoot));
+  }
   const blocks = getShootPaneBlocks(shoot);
   const visible = filterShootPaneBlocks(shoot, blocks);
   renderShootCounts(blocks.flat(2), shoot.styles.length > 0, visible.flat(2));
@@ -1501,9 +1518,10 @@ function filterShootPaneBlocks(shoot, blocks = getShootPaneBlocks(shoot)) {
   }
   if (shootPhotocardFilter !== "all" || shootSampleFilters.size) {
     const printed = shootPhotocardFilter === "true";
+    const flag = shootCheckFlag(shoot);
     blocks = blocks.map(block => block
       .map(set => set.filter(style => {
-        if (shootPhotocardFilter !== "all" && (style.photocard === true) !== printed) return false;
+        if (shootPhotocardFilter !== "all" && (style[flag] === true) !== printed) return false;
         return !shootSampleFilters.size || shootSampleFilters.has(findStyle(style.styleNo, style.color)?.sampleStatus ?? "");
       }))
       .filter(set => set.length))
@@ -1614,18 +1632,23 @@ function createShootStyleRow(shoot, s, index, inSet) {
     },
   };
   cells.photocard = () => {
+    // Confirm before the shoot, Photocard after (shootCheckFlag).
+    const flag = shootCheckFlag(shoot);
+    const label = shootCheckLabel(shoot);
     const photocard = cell("shoot-photocard");
+    photocard.dataset.label = label; // the card view writes it beside the box
     const checkbox = Object.assign(document.createElement("input"), {
-      type: "checkbox", className: "row-select", checked: s.photocard === true,
+      type: "checkbox", className: "row-select", checked: s[flag] === true,
     });
-    checkbox.setAttribute("aria-label", `Photocard printed for ${s.styleNo} ${s.color}`);
+    checkbox.setAttribute("aria-label", flag === "photocard"
+      ? `Photocard printed for ${s.styleNo} ${s.color}` : `Confirm ${s.styleNo} ${s.color}`);
     checkbox.addEventListener("change", async () => {
-      const printed = checkbox.checked;
+      const on = checkbox.checked;
       checkbox.disabled = true;
       try {
-        await setPhotoshootPhotocards(shoot.id, [s], printed);
+        await setPhotoshootFlag(shoot.id, [s], flag, on);
       } catch (err) {
-        showIndicator(err.message || "Couldn't save the Photocard status.", "error");
+        showIndicator(err.message || `Couldn't save ${label}.`, "error");
       } finally {
         if (paneShootId === shoot.id) renderShootPane(shoot);
       }

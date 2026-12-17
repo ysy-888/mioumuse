@@ -83,6 +83,8 @@ const mobileShoots = (() => {
   const samples = new Set();
   let active = false, screen = "home", id, status = "planned", printed = "all", sets = false;
   let index = 0, query = "", generation = 0, photos = new Map(), photoMessage = "";
+  // Looking at one set (its pieces in one colour), from the card's SET chip: { key, back: styleKey }.
+  let setView = null;
   const el = (tag, cls, text = "") => Object.assign(document.createElement(tag), { className: cls, textContent: text });
   function button(text, fn, cls = "", selected) {
     const b = el("button", cls, text);
@@ -99,6 +101,7 @@ const mobileShoots = (() => {
     query = "";
     printed = "all";
     sets = false;
+    setView = null;
     photos.clear();
     generation++;
     if (id) loadPhotos(getPhotoshootById(id), generation);
@@ -159,15 +162,15 @@ const mobileShoots = (() => {
     if (!shoot) return go("list");
     // Before the shoot: tick each style off as confirmed. After: photocard printed.
     const complete = shoot.status === "complete";
-    const flag = complete ? "photocard" : "confirmed";
-    const flagLabel = complete ? "Photocard" : "Confirm";
+    const flag = shootCheckFlag(shoot); // js/photoshoots.js, as on the desktop shoot page
+    const flagLabel = shootCheckLabel(shoot);
     const title = el("div", "ms-title");
     title.append(el("h2", "", getPhotoshootTitle(shoot)), button("☰  Styles", () => openList(), "ms-list-btn"));
     root.append(title);
     const rows = getShootPaneBlocks(shoot, sets).flat(2);
     let visible = [];
     const chips = el("div", "ms-chips");
-    const reset = () => { index = 0; render(); };
+    const reset = () => { index = 0; setView = null; render(); };
     for (const {key, label, count} of countSampleStatuses(rows)) {
       chips.append(button(label + " " + count, () => {
         if (samples.has(key)) samples.delete(key); else samples.add(key);
@@ -185,13 +188,47 @@ const mobileShoots = (() => {
     search.placeholder = "Search style or color";
     search.setAttribute("aria-label", search.placeholder);
     search.value = query;
+    const clear = button("✕", () => { search.value = ""; search.oninput(); }, "ms-search-clear");
+    clear.setAttribute("aria-label", "Clear search");
+    clear.hidden = !query;
+    clear.onpointerdown = e => e.preventDefault(); // clearing doesn't open or close the keyboard
+    const searchWrap = el("div", "ms-search-wrap");
+    searchWrap.append(search, clear);
     const deck = el("section", "ms-deck");
-    root.append(chips, options, search, deck);
+    root.append(chips, options, searchWrap, deck);
+
+    // A set's pieces in one colour: in the shoot, or set options for it.
+    const setRows = key => getShootPaneBlocks(shoot, true).flat(2).filter(r => styleSetKey(r.styleNo, r.color) === key);
+    const openSet = row => {
+      const key = styleSetKey(row.styleNo, row.color);
+      const pieces = setRows(key);
+      setView = { key, back: styleKey(row.styleNo, row.color) };
+      index = Math.max(0, pieces.findIndex(r => styleKey(r.styleNo, r.color) === setView.back));
+      draw();
+      root.scrollTop = 0;
+    };
+    const closeSet = () => {
+      const back = setView?.back;
+      setView = null;
+      draw(); // works out the filtered list again
+      const at = visible.findIndex(r => styleKey(r.styleNo, r.color) === back);
+      if (at >= 0 && at !== index) { index = at; draw(); }
+    };
+
     function draw() {
-      visible = rows.filter(s => (!samples.size || samples.has(findStyle(s.styleNo, s.color)?.sampleStatus ?? "")) &&
+      visible = setView ? setRows(setView.key) : rows.filter(s => (!samples.size || samples.has(findStyle(s.styleNo, s.color)?.sampleStatus ?? "")) &&
         (printed === "all" || (s[flag] === true) === (printed === "true")) &&
         (!query.trim() || shootStyleMatches(s, query.trim().toLowerCase())));
       deck.replaceChildren();
+      if (setView) {
+        const bar = el("div", "ms-setbar");
+        const what = el("span", "ms-setbar-text");
+        const first = visible[0];
+        what.append(el("span", "ms-set-chip", "SET"),
+          el("span", "", visible.map(r => r.styleNo).join(" + ") + (first ? " · " + first.color : "")));
+        bar.append(what, button("✕  Back", closeSet, "ms-setbar-back"));
+        deck.append(bar);
+      }
       if (!visible.length) {
         deck.append(el("p", "", "No matching styles."), button("Clear filters", () => go("card", id)));
         return;
@@ -212,7 +249,16 @@ const mobileShoots = (() => {
         frame.replaceChildren(img);
       });
       const name = el("div", "ms-line");
-      name.append(el("strong", "", row.styleNo), el("span", "", row.color));
+      const styleNoBox = el("span", "ms-style-no");
+      styleNoBox.append(el("strong", "", row.styleNo));
+      if (styleSetKey(row.styleNo, row.color)) {
+        // In a set: the chip opens the set (or, in it already, goes back).
+        const chip = button("SET", () => setView ? closeSet() : openSet(row), "ms-set-chip");
+        chip.setAttribute("aria-label", setView ? "Back from the set" : "Show this set's pieces");
+        chip.setAttribute("aria-pressed", String(!!setView));
+        styleNoBox.append(chip);
+      }
+      name.append(styleNoBox, el("span", "", row.color));
       const details = el("div", "ms-line");
       const sample = el("span", "");
       sample.innerHTML = needSampleStatusPillsHtml(style);
@@ -326,7 +372,10 @@ const mobileShoots = (() => {
       });
     }
     search.enterKeyHint = "search";
-    search.oninput = () => { query = search.value; index = 0; draw(); };
+    search.oninput = () => { query = search.value; clear.hidden = !query; index = 0; setView = null; draw(); };
+    // Tapping into a filled-in search selects it, so typing replaces it.
+    search.onfocus = () => setTimeout(() => { if (document.activeElement === search && search.value) search.select(); });
+    search.onmouseup = e => { if (search.value && search.selectionStart === 0 && search.selectionEnd === search.value.length) e.preventDefault(); };
     // Enter: run the search and put the keyboard away.
     search.onkeydown = e => {
       if (e.key !== "Enter" || e.isComposing) return;
