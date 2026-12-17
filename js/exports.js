@@ -808,7 +808,7 @@ async function exportShootPdf(id, order = "") {
       header > div:first-child { flex: 0 1 auto; min-width: 0; }
       header h1 { white-space: normal; overflow-wrap: anywhere; }
       header .meta { flex: none; margin-left: auto; }
-      .need-sample-pills .sample-check.is-unavailable:not(.is-on), .sp-sample.is-none { color: #d3d6db; }
+      .need-sample-pills .sample-check.is-unavailable:not(.is-on), .sp-sample.is-none { color: #eff0f2; }
       .need-sample-pills .is-unavailable:not(.is-on) .need-sample-box { border-color: #737a84; }
       .need-sample-pills .sample-check.is-available { border-color: #aeb6c0; background: #fff; }
       .need-sample-pills .sample-check.is-on { background: #e0e5eb; border-color: #a6afbb; color: #202833; }
