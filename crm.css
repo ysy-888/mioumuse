@@ -13402,7 +13402,9 @@ body.is-po-detail-open .toolbar { display: none !important; }
 .photo-grid #shootPaneStyles :is(.shoot-family, .shoot-set) { display: contents; }
 .photo-grid :is(.state-row, .item-tasks-empty) { grid-column: 1 / -1; }
 .photo-grid #needTableBody tr.clickable-row, .photo-grid #shootPaneStyles .shoot-style-row {
-  display: flex; flex-direction: column; align-items: stretch; position: relative;
+  display: grid; position: relative; align-items: center; align-content: start;
+  grid-template-columns: minmax(0, 4fr) minmax(0, 5fr);
+  grid-template-areas: "photo photo" "style color" "month samples" "type action";
   min-width: 0; height: auto; padding: 0 12px 12px; gap: 7px;
   background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
   box-shadow: 0 2px 5px #17263a08;
@@ -13414,7 +13416,7 @@ body.is-po-detail-open .toolbar { display: none !important; }
 }
 .photo-grid #needTableBody tr.clickable-row > td[data-col="image"] { display: contents; }
 .photo-grid :is(#needTableBody, #shootPaneStyles) .style-thumb {
-  order: -10; width: calc(100% + 24px); margin: 0 -12px 4px; height: auto;
+  grid-area: photo; width: calc(100% + 24px); margin: 0 -12px 4px; height: auto;
   aspect-ratio: 4 / 5; border-radius: 11px 11px 0 0; box-sizing: border-box;
 }
 .photo-grid .style-thumb img { object-fit: contain; }
@@ -13427,24 +13429,33 @@ body.is-po-detail-open .toolbar { display: none !important; }
 .photo-grid #shootPaneStyles .shoot-style-end:not(:empty) { left: auto; right: 9px; }
 .photo-grid #shootPaneStyles .shoot-style-end:empty { display: none; }
 .photo-grid #needTableBody tr.clickable-row > td:empty { display: none; }
-.photo-grid :is([data-col="styleNo"], .shoot-style-name) { order: -9; font-size: 16px; font-weight: 700; padding-left: 0; }
-.photo-grid :is([data-col="color"], .need-color-cell) { order: -8; }
-.photo-grid [data-col="description"] { order: -7; font-size: 12px; color: var(--text-muted); }
-.photo-grid :is([data-col="notes"], .shoot-style-notes) { order: 2; margin-top: auto; }
-.photo-grid #shootPaneStyles .shoot-style-sample { justify-content: flex-start; }
-.photo-grid #shootPaneStyles .shoot-style-avail { align-items: flex-start; }
+/* The table keeps the extra fields. Need to Shoot uses shoot controls in place of Photocard. */
+.photo-grid #needTableBody tr.clickable-row > td:not([data-col="select"], [data-col="image"], [data-col="styleNo"], [data-col="color"], [data-col="available"], [data-col="sample"], [data-col="type"], [data-col="shoot"]),
+.photo-grid #shootPaneStyles .shoot-style-notes,
+.photo-grid .shoot-style-ihd-date,
+.photo-grid .po-color-dates > :not(:first-child),
+.photo-grid .style-thumb.is-sample::before { display: none; }
+.photo-grid .style-thumb.is-sample { border: 1px solid var(--border); }
+.photo-grid :is([data-col="styleNo"], .shoot-style-name) {
+  grid-area: style; font-size: 15px; font-weight: 700; padding-left: 0; flex-wrap: wrap;
+}
+.photo-grid :is([data-col="color"], .shoot-style-row > .need-color-cell) { grid-area: color; }
+.photo-grid .need-color-cell { grid-template-columns: auto minmax(0, 1fr); gap: 4px; }
+.photo-grid :is([data-col="available"], .shoot-style-avail) { grid-area: month; justify-self: start; }
+.photo-grid :is([data-col="sample"], .shoot-style-sample) { grid-area: samples; justify-self: end; }
+.photo-grid :is([data-col="type"], .shoot-style-type) { grid-area: type; }
+.photo-grid :is([data-col="shoot"], .shoot-photocard) { grid-area: action; justify-self: end; }
+.photo-grid .need-sample-pills { gap: 3px; }
+.photo-grid .need-sample-pills .sample-check { padding: 0 5px; font-size: 10px; letter-spacing: 0; }
+.photo-grid .need-sample-box { display: none; }
+.photo-grid .need-sample-pills .sample-check.is-on { background: #374151; color: white; border-color: #374151; }
+.photo-grid #needTable td > .style-shoot-cell { max-width: 100%; flex-wrap: wrap; justify-content: flex-end; }
 .photo-grid .shoot-photocard::after { content: "Photocard"; margin-left: 6px; font-size: 12px; }
 .photo-grid :is(#needTableBody tr.clickable-row, #shootPaneStyles .shoot-style-row):is(:hover, .is-pane-open, :has(.row-select:checked)) {
   border-color: #7396c8; box-shadow: 0 0 0 1px #7396c8;
 }
 .photo-grid .need-style-number { display: inline-flex; }
 .photo-grid .need-style-number > span:empty { display: none; }
-.photo-grid .style-thumb.is-sample::before { font-size: 10px; line-height: 17px; }
+
 .photo-grid .style-thumb.is-sample-slot { background-size: 32px; }
 .photo-grid .style-thumb img { position: absolute; inset: 0; }
-.photo-grid #needTableBody td[data-col="category"]::before { content: "Category  "; }
-.photo-grid #needTableBody td[data-col="season"]::before { content: "Season  "; }
-.photo-grid #needTableBody td[data-col="added"]::before { content: "Added  "; }
-.photo-grid #needTableBody td:is([data-col="category"], [data-col="season"], [data-col="added"])::before {
-  display: inline-block; min-width: 72px; color: var(--text-muted); font-size: 12px;
-}
