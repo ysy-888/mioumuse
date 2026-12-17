@@ -329,7 +329,7 @@ async function printReport({ fileTitle, title, titleLabel = "", subtitle = "", m
     : part.qty
     ? `<div class="meta-qty">${part.items.map(metaItem).join("")}</div>`
     : part.items.map(metaItem).join("")).join("")}</div>` : "";
-  const html = `<!doctype html><html><head><meta charset="utf-8"><title>${escapeReportHtml(fileTitle)}</title><style>${REPORT_CSS}${landscape ? "@page { size: letter landscape; }" : ""}${extraCss}</style></head><body>
+  const html = `<!doctype html><html><head><meta charset="utf-8"><title>${escapeReportHtml(fileTitle)}</title><style>${REPORT_CSS}${landscape ? "@page { size: letter landscape; }" : ""}${extraCss}${typeof monthChipCss === "function" ? monthChipCss() : ""}</style></head><body>
     <header>
       <div><div class="brand">${escapeReportHtml(APP_NAME)}</div><h1>${titleLabel ? `<span class="title-label">${escapeReportHtml(titleLabel)}</span><span class="title-name">${escapeReportHtml(title)}</span>` : escapeReportHtml(title)}</h1>${subtitle ? `<div class="sub">${escapeReportHtml(subtitle)}</div>` : ""}</div>
       ${metaInHeader ? metaHtml : `<div class="generated">Generated ${escapeReportHtml(generated)}<br>${rows.length} ${rows.length === 1 ? noun : `${noun}s`}</div>`}
@@ -525,7 +525,7 @@ function reportColorHtml(row) {
 /** A row's Available month as the pill (amber when it disagrees with the PO), "–" without one. */
 function reportAvailableHtml(r) {
   return r.availableDate
-    ? `<span class="available-pill${r.style?.availMismatch ? " is-mismatch" : ""}">${escapeReportHtml(formatAvailableMonth(r.availableDate))}</span>`
+    ? `<span data-month="${escapeReportHtml(formatAvailableMonth(r.availableDate))}" class="available-pill${r.style?.availMismatch ? " is-mismatch" : ""}">${escapeReportHtml(formatAvailableMonth(r.availableDate))}</span>`
     : "–";
 }
 
@@ -730,9 +730,10 @@ async function exportShootPdf(id, order = "") {
   const shoot = getPhotoshootById(id);
   if (!shoot) return;
   const orderLabel = SHOOT_PDF_ORDERS[order] ?? "";
-  const rows = orderLabel
+  const ordered = orderLabel
     ? shootStylesInOrder(shoot, order).map(s => styleExportFields(s.styleNo, s.color))
     : getShootExportRows(shoot);
+  const rows = groupBySet(ordered).flat();
 
   let extraHtml = "";
   let urls = null;
@@ -751,23 +752,27 @@ async function exportShootPdf(id, order = "") {
     title: getPhotoshootTitle(shoot),
     subtitle: orderLabel ? `Sorted ${orderLabel.replace(/^By /, "by ")}` : "",
     meta: [
-      ["Date", shoot.date ? formatReportDate(shoot.date) : "No date"],
-      ["Type", getPhotoshootTypeLabel(shoot.type)],
-      ["Model", shoot.model || "—"],
-      ["Status", shoot.status === "complete" ? "Complete" : "Planned"],
-      ...shootListReportCounts(rows.map(row => ({ ...row, method: "photoshoot" }))),
-      ...countSampleStatuses(rows).map(s => [s.label, String(s.count), { qty: true }]),
+      ...STYLE_COUNT_KINDS.map(kind => [kind.label, kind.count(rows).toLocaleString(), { group: "Total" }]),
+      ["Date", shoot.date ? formatReportDate(shoot.date) : "No date", { group: "Sample" }],
+      ["Type", getPhotoshootTypeLabel(shoot.type), { group: "Sample" }],
+      ["Model", shoot.model || "—", { group: "Sample" }],
+      ["Status", shoot.status === "complete" ? "Complete" : "Planned", { group: "Sample" }],
+      ...countSampleStatuses(rows).map(s => [s.label, String(s.count), { group: "Sample" }]),
     ],
     metaInHeader: true,
     landscape: true,
     notes: shoot.notes,
     photos: reportHasPhotos(),
     rows,
-    groupKey: reportGroupKey,
+    groupKey: r => reportSetKey(r) || reportGroupKey(r),
     setKey: reportSetKey,
     columns: shootListReportColumns(rows, { checkbox: true }),
     extraHtml,
-    extraCss: SHOOT_LIST_REPORT_CSS + (extraHtml ? SHOOT_PHOTO_PAGE_CSS : ""),
+    extraCss: SHOOT_LIST_REPORT_CSS + `
+      table.shooting-list tbody.group tr[class^="set-"] td { background: #fcf0f5; border-color: transparent; }
+      table.shooting-list tr[class^="set-"] td.style-no::before { display: none; }
+      .meta-group-items > div { overflow-wrap: anywhere; max-width: 110px; }
+    ` + (extraHtml ? SHOOT_PHOTO_PAGE_CSS : ""),
   });
   if (!rows.length) return;
   if (!urls) showIndicator("Link the sample photo folder to add the photo pages", "error");
@@ -815,26 +820,33 @@ function shootPhotoPagesHtml(shoot, rows, urls) {
   let page = null;
   let slot = perPage;
   items.forEach(item => {
-    const isSet = item.pieces.length > 1;
+    for (let start = 0; start < item.pieces.length; start += perPage) {
+      place(item.pieces.slice(start, start + perPage), item.pieces.length > 1);
+    }
+  });
+  function place(pieces, isSet) {
     if (isSet && slot % SHOOT_PHOTO_ROWS) slot++;
-    const need = isSet ? Math.min(item.pieces.length, perPage) : 1;
+    const need = pieces.length;
     if (slot + need > perPage) {
       page = [];
       pages.push(page);
       slot = 0;
     }
-    page.push({ ...item, isSet, slot });
+    page.push({ pieces, isSet, slot });
     slot += isSet ? Math.ceil(need / SHOOT_PHOTO_ROWS) * SHOOT_PHOTO_ROWS : 1;
-  });
+  }
 
   const card = ({ row: r }) => {
     const url = urls.get(styleImageKey(r.styleNo, r.color));
     const sample = getSampleStatusLabel(r.sampleStatus);
-    return `<div class="sp-card">
+    const eta = r.style ? ihdSortValue(r.style) : "";
+    return `<div class="sp-card${url ? " has-photo" : ""}">
       <div class="sp-photo">${url ? `<img src="${url}" alt="">` : `<div class="sp-missing">No sample photo</div>`}</div>
       <div class="sp-label">
-        <div class="sp-line"><span class="sp-style">${escapeReportHtml(r.styleNo)}</span><span class="sp-sample${sample ? "" : " is-none"}">${escapeReportHtml(sample || "No sample")}</span></div>
-        <div class="sp-color">${reportColorHtml(r)}</div>
+        <div class="sp-line"><span class="sp-style">${escapeReportHtml(r.styleNo)}</span><span class="sp-color">${escapeReportHtml(r.color)}</span></div>
+        <div class="sp-line"><span class="sp-sample${sample ? "" : " is-none"}">${escapeReportHtml(sample || "No sample")}</span>
+          ${r.availableDate ? reportAvailableHtml(r) : ""}
+          <span class="sp-eta">ETA ${eta ? escapeReportHtml(formatReportDate(eta)) : "—"}</span></div>
       </div>
     </div>`;
   };
@@ -846,7 +858,7 @@ function shootPhotoPagesHtml(shoot, rows, urls) {
         const row = (item.slot % SHOOT_PHOTO_ROWS) + 1;
         if (!item.isSet) return `<div class="sp-cell" style="grid-column:${col};grid-row:${row}">${card(item.pieces[0])}</div>`;
         const span = Math.ceil(Math.min(item.pieces.length, SHOOT_PHOTO_COLS * SHOOT_PHOTO_ROWS) / SHOOT_PHOTO_ROWS);
-        return `<div class="sp-cell sp-set" style="grid-column:${col} / span ${span};grid-row:1 / span ${SHOOT_PHOTO_ROWS};grid-template-columns:repeat(${span}, 1fr)">
+        return `<div class="sp-cell sp-set" style="grid-column:${col} / span ${span};grid-row:1 / span ${SHOOT_PHOTO_ROWS};grid-template-columns:repeat(${span}, minmax(0,1fr))">
           <span class="sp-set-pill">SET</span>${item.pieces.map(card).join("")}</div>`;
       }).join("")}</div>
     </section>`).join("");
@@ -857,19 +869,23 @@ const SHOOT_PHOTO_PAGE_CSS = `
   .sp-page { break-before: page; page-break-before: always; height: 7.45in; display: flex; flex-direction: column; }
   .sp-head { flex: 0 0 auto; display: flex; justify-content: space-between; align-items: baseline; padding-bottom: 5px; margin-bottom: 14px; border-bottom: 1.5px solid #1a1a18; font-size: 10px; color: #8b929c; }
   .sp-head b { color: #1a1a18; margin-right: 4px; }
-  .sp-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(${SHOOT_PHOTO_COLS}, 1fr); grid-template-rows: repeat(${SHOOT_PHOTO_ROWS}, 1fr); gap: 0.16in 0.16in; }
+  .sp-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(${SHOOT_PHOTO_COLS}, minmax(0,1fr)); grid-template-rows: repeat(${SHOOT_PHOTO_ROWS}, minmax(0,1fr)); gap: 0.16in 0.16in; }
   .sp-cell { min-width: 0; min-height: 0; display: flex; }
-  /* A set: its pieces top over bottom, in one magenta outline, one SET pill on it. */
-  .sp-set { position: relative; display: grid; grid-auto-flow: column; grid-template-rows: repeat(${SHOOT_PHOTO_ROWS}, 1fr); gap: 0.16in 0.16in; outline: 1.5px solid #e6a1bf; outline-offset: 0.05in; border-radius: 2px; }
-  .sp-set-pill { position: absolute; z-index: 1; top: -0.05in; left: 50%; transform: translate(-50%, -50%); padding: 1px 8px; border-radius: 9px; background: #fbe5ee; box-shadow: 0 0 0 2px #fff; color: #a3365f; font-size: 8.5px; font-weight: 700; letter-spacing: 0.08em; }
+  /* A set: its pieces top over bottom, on one tinted background, one SET pill on it. */
+  .sp-set { position: relative; display: grid; grid-auto-flow: column; grid-template-rows: repeat(${SHOOT_PHOTO_ROWS}, minmax(0,1fr)); gap: 0.16in 0.16in; background: #fcf0f5; box-shadow: 0 0 0 5px #fcf0f5; border-radius: 4px; }
+  .sp-set-pill { position: absolute; z-index: 1; top: 0; left: 50%; transform: translate(-50%, -50%); padding: 1px 8px; border-radius: 9px; background: #fbe5ee; box-shadow: 0 0 0 2px #fff; color: #a3365f; font-size: 8.5px; font-weight: 700; letter-spacing: 0.08em; }
   .sp-card { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; border: 1px solid #d9dde2; border-radius: 5px; overflow: hidden; background: #fff; }
   .sp-photo { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; background: #fafafa; }
   .sp-photo img { display: block; width: 100%; height: 100%; object-fit: contain; }
   .sp-missing { color: #9aa0a8; font-size: 10px; }
   .sp-label { flex: 0 0 auto; padding: 5px 8px 6px; border-top: 1px solid #e5e7eb; }
+  .sp-card.has-photo, .sp-card.has-photo .sp-label { border: none; border-radius: 0; background: transparent; }
+  .sp-card.has-photo .sp-photo { background: transparent; }
+  .sp-line + .sp-line { margin-top: 4px; }
+  .sp-eta { margin-left: auto; font-size: 10px; color: #4b5563; white-space: nowrap; }
   .sp-line { display: flex; align-items: center; gap: 6px; }
-  .sp-style { font-size: 12px; font-weight: 700; letter-spacing: 0.02em; }
-  .sp-sample { margin-left: auto; padding: 1px 6px; border-radius: 5px; background: #eef0f3; color: #4b5563; font-size: 9px; font-weight: 700; letter-spacing: 0.04em; white-space: nowrap; }
+  .sp-style { white-space: nowrap; font-size: 12px; font-weight: 700; letter-spacing: 0.02em; }
+  .sp-sample { padding: 1px 6px; border-radius: 5px; background: #eef0f3; color: #4b5563; font-size: 9px; font-weight: 700; letter-spacing: 0.04em; white-space: nowrap; }
   .sp-sample.is-none { background: none; color: #9aa0a8; font-weight: 500; }
   .sp-color { margin-top: 1px; color: #6b7280; font-size: 9.5px; letter-spacing: 0.06em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 `;
@@ -1138,7 +1154,7 @@ function styleMasterPdfColumns(rows, thumbs = []) {
     if (col === "shoot") return [{ label, weight: 1.6, cell: s => ({ text: shootStatusText(s.styleNo, s.color) }) }];
     if (col === "magento") return [{ label, weight: 1.3, className: "magento-status", cell: s => ({ className: "magento-status", html: createStyleMgStatusCell(s).outerHTML }) }];
     if (col === "status") return [{ label, weight: 1.4, cell: s => ({ text: s.status, className: "n41-status" }) }];
-    if (col === "available") return [{ label, weight: 1.5, cell: s => ({ html: `<span class="avail-stack">${formatAvailableMonth(s.availableDate) ? `<span class="available-pill${s.availMismatch ? " is-mismatch" : ""}">${escapeReportHtml(formatAvailableMonth(s.availableDate))}</span>` : escapeReportHtml(EMPTY_DISPLAY)}${ihdSortValue(s) ? `<span class="ihd-under">${formatReportDate(ihdSortValue(s))}</span>` : ""}</span>` }) }];
+    if (col === "available") return [{ label, weight: 1.5, cell: s => ({ html: `<span class="avail-stack">${formatAvailableMonth(s.availableDate) ? reportAvailableHtml({ availableDate: s.availableDate, style: s }) : escapeReportHtml(EMPTY_DISPLAY)}${ihdSortValue(s) ? `<span class="ihd-under">${formatReportDate(ihdSortValue(s))}</span>` : ""}</span>` }) }];
     const column = STYLE_COLUMNS[col];
     if (!column) return [];
     return [{ label, className: column.numeric ? "numeric" : "", weight: col === "description" || col === "notes" ? 2.6 : col === "styleNo" || col === "color" ? 1.6 : 1,

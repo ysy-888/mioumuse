@@ -13458,3 +13458,13 @@ body.is-po-detail-open .toolbar { display: none !important; }
 
 .photo-grid .style-thumb.is-sample-slot { background-size: 32px; }
 .photo-grid .style-thumb img { position: absolute; inset: 0; }
+
+#monthSettings { margin: auto; width: min(440px, 92vw); padding: 24px; border: none; border-radius: 14px; color: #22262c; box-shadow: 0 16px 60px #121c3033; }
+#monthSettings::backdrop { background: #10172255; }
+#monthSettings h2 { font-size: 19px; margin: 0; }
+#monthSettings p { margin: 8px 0 18px; color: #596270; font-size: 13px; line-height: 1.5; }
+#monthSettings .month-swatches { display: grid; grid-template-columns: repeat(auto-fit,minmax(100px,1fr)); gap: 8px; }
+.month-swatches label { display: flex; align-items: center; justify-content: space-between; padding: 8px; border: 1px solid #e2e5eb; border-radius: 8px; cursor: pointer; }
+.month-swatches input[type=color] { width: 32px; height: 28px; padding: 0; border: none; background: transparent; cursor: pointer; }
+.month-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+.month-actions [data-reset] { margin-right: auto; }

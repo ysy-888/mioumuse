@@ -139,6 +139,7 @@ function createAvailablePill(ym, style = null) {
   const pill = document.createElement("span");
   pill.className = "available-pill";
   pill.textContent = text;
+  pill.dataset.month = text;
   if (style?.availMismatch && style.newestPo) {
     const po = style.newestPo;
     pill.classList.add("is-mismatch");
