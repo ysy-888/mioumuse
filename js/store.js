@@ -1250,6 +1250,7 @@ let allStyles = [];
  * them instead of adding them back. They're left out of everything else.
  */
 let deletedStyles = [];
+let deletedStyleKeys = new Set();
 /** Style # (upper case) → its colours, for the banner lookups. */
 let stylesByNo = new Map();
 
@@ -1348,6 +1349,7 @@ function setAllStyles(rows) {
 }
 
 function indexStyles() {
+  deletedStyleKeys = new Set(deletedStyles.map(s => styleKey(s.styleNo, s.color)));
   applyPoIhds();
   styleSetIndex = null;
   stylesByNo = new Map();
@@ -1389,6 +1391,11 @@ async function setStylesDeleted(styles, deleted) {
   allStyles = [...allStyles.filter(s => !keys.has(styleKey(s.styleNo, s.color))), ...(deleted ? [] : moving)].sort(byStyle);
   deletedStyles = [...deletedStyles.filter(s => !keys.has(styleKey(s.styleNo, s.color))), ...(deleted ? moving : [])].sort(byStyle);
   indexStyles();
+  // Mirror the database trigger without re-saving stale copies of whole shoots.
+  if (deleted) {
+    for (const key of keys) if (!shootList.get(key)?.shotShootId) shootList.delete(key);
+    for (const shoot of allPhotoshoots) removeDeletedShootMembers(shoot);
+  }
 }
 
 /** Every colour of a Style #, or [] when it isn't in the database. */
@@ -1864,7 +1871,7 @@ function setShootList(rows) {
 /** COMPANY styles (NO_SHOOT_STATUSES) are never photographed. */
 function isNoShootStyle(styleNo, color) {
   const status = String(findStyle(styleNo, color)?.status ?? "").trim().toUpperCase();
-  return NO_SHOOT_STATUSES.includes(status);
+  return deletedStyleKeys.has(styleKey(styleNo, color)) || NO_SHOOT_STATUSES.includes(status);
 }
 
 /** The list, minus any no-shoot style that was added before it was ruled out. */
@@ -2224,9 +2231,17 @@ async function undoCgCompletion(id) {
 
 // ── Photoshoots ──────────────────────────────────────────────────────────────
 
+function removeDeletedShootMembers(shoot) {
+  if (shoot.status !== "planned") return shoot;
+  const keep = s => !deletedStyleKeys.has(styleKey(s.styleNo, s.color));
+  shoot.styles = shoot.styles.filter(keep);
+  shoot.photocardOptions = shoot.photocardOptions.filter(keep);
+  return shoot;
+}
+
 function normalizePhotoshoot(raw) {
   const seen = new Set();
-  return {
+  return removeDeletedShootMembers({
     id: String(raw?.id ?? ""),
     name: String(raw?.name ?? "").trim(),
     date: normalizeYmd(raw?.date),
@@ -2250,7 +2265,7 @@ function normalizePhotoshoot(raw) {
         seen.add(key);
         return true;
       }),
-  };
+  });
 }
 
 function photoshootRowToInput(row) {

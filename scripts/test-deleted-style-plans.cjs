@@ -1,0 +1,26 @@
+const fs = require("node:fs");
+const vm = require("node:vm");
+const assert = require("node:assert/strict");
+const ctx = vm.createContext({ assert, PHOTOSHOOT_TYPE_KEYS:["studio"], NO_SHOOT_STATUSES:[] });
+vm.runInContext(fs.readFileSync("js/store.js","utf8"),ctx);
+ctx.requireClient = () => ({from: () => ({upsert: async () => ({error:null})})});
+ctx.applyPoIhds = () => {};
+ctx.normalizeYmd = () => "2026-12-17";
+vm.runInContext(`(async () => {
+  const red = {styleNo:"A",color:"RED"}, blue = {styleNo:"A",color:"BLUE"};
+  allStyles = [red, blue];
+  const plan = {status:"planned", styles:[red,blue],photocardOptions:[red,blue]};
+  allPhotoshoots = [plan, {...plan, styles:[red]}, {...plan,status:"complete"}];
+  shootList.set(styleKey("A","RED"),red);
+  await setStylesDeleted([red],true);
+  assert.deepEqual(plan.styles,[blue]);
+  assert.deepEqual(plan.photocardOptions,[blue]);
+  assert.equal(allPhotoshoots[1].styles.length,0);
+  assert.equal(allPhotoshoots[2].styles.length,2);
+  assert.equal(shootList.size,0);
+  assert.equal(normalizePhotoshoot({styles:[red]}).styles.length,0);
+  await setStylesDeleted([red],false);
+  assert.deepEqual(plan.styles,[blue]);
+  assert.equal(normalizePhotoshoot({styles:[red]}).styles.length,1);
+  assert.equal(allPhotoshoots[2].styles.length,2);
+})()`,ctx).then(()=>console.log("Planned shoot deletion and restore checks passed")).catch(e=>{ console.error(e); process.exitCode=1; });

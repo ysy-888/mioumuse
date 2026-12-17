@@ -951,16 +951,10 @@ function syncStyleSelectionUi() {
 async function deleteSelectedStyles() {
   const styles = getSelectedStyles();
   if (!styles.length) return;
-  const waiting = styles.filter(s => {
-    const entry = getShootListEntry(s.styleNo, s.color);
-    return entry && !entry.shotShootId;
-  });
   const n = styles.length === 1 ? `${styles[0].styleNo} ${styles[0].color}` : `${styles.length.toLocaleString()} styles`;
-  const extra = waiting.length ? `\n\n${waiting.length.toLocaleString()} of them ${waiting.length === 1 ? "comes" : "come"} off Need to Shoot.` : "";
-  if (!confirm(`Delete ${n}?\n\nThey stay in Deleted styles and still receive Style Master updates. Restore them from the Deleted styles button.${extra}`)) return;
+  if (!confirm(`Delete ${n}?\n\nThis removes the selected colors from Need to Shoot and all planned photoshoots. Completed shoots stay unchanged. Restoring a style won't put it back on the schedule.\n\nDeleted styles still receive Style Master updates.`)) return;
   try {
     await setStylesDeleted(styles, true);
-    if (waiting.length) await removeFromShootList(waiting);
     clearStyleSelection();
     applyStyleFilters({ keepShown: true });
     refreshPhotoshootViews();
