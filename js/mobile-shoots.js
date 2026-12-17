@@ -325,7 +325,15 @@ const mobileShoots = (() => {
         list.querySelector(".is-current")?.scrollIntoView({ block: "center" });
       });
     }
+    search.enterKeyHint = "search";
     search.oninput = () => { query = search.value; index = 0; draw(); };
+    // Enter: run the search and put the keyboard away.
+    search.onkeydown = e => {
+      if (e.key !== "Enter" || e.isComposing) return;
+      e.preventDefault();
+      if (query !== search.value) search.oninput();
+      search.blur();
+    };
     draw();
   }
   phone.addEventListener("change", render);
