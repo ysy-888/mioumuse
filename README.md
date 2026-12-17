@@ -1498,10 +1498,12 @@ A set's pieces are still pulled together after that.
   Under **PDF report**, the same report in another order (the shoot's own
   order doesn't change; the header says "Sorted by …"). A set's pieces in one
   colour always stay together:
-  - **By Available**: as the Available heading sorts — Available month, then
-    IHD, a style group kept whole.
-  - **By Sample**: TOP, SHOW, PP, then none (a set goes by its pieces'
-    highest status).
+  - **By Available** sorts by available month, confirmed ETA, category and
+    style number. Missing dates come last within their group.
+  - **By Sample** sorts by TOP, SHOW, PP, then none, followed by available
+    month, category and style number. ETA does not affect this order.
+    Sets use the highest sample status, earliest dates and first style number.
+    Both orders put sets, dresses and tops first within each category sort.
   - **By Style**: sets first, then everything else, each by Style # (D850
     before D1200) and colour.
 - **Photocard** tracks printing for each Style # and Color, including extra

@@ -716,29 +716,42 @@ function compareStyleNos(a, b) {
   return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: "base" });
 }
 
-/**
- * A shoot's styles in a PDF order — whole outfits moved (a set's pieces in
- * one colour stay together), ties kept in the shoot's order:
- *   available — as the Available heading sorts: Available, then IHD
- *   sample    — TOP, SHOW, PP, then none (a set by its pieces' highest status)
- *   style     — sets first, then the rest, each by Style # and colour
- */
+// Material prefixes (WOVEN, KNITTED, etc.) don't split garment categories.
+const SHOOT_PDF_CATEGORIES = [
+  /\bSETS?$/, /\bDRESS(ES)?$/, /\bTOPS?$/, /\bBLOUSES?/, /\bSWEATERS?/,
+  /\bPULL ?OVERS?/, /\bVESTS?/, /JACKETS?$/, /\bBLAZERS?/, /\bBODYSUITS?/,
+  /\bJUMPSUITS?/, /\bROMPERS?/, /\bSKIRTS?/, /\bSHORTS?/, /\b(TROUSERS?|PANTS?)/, /\bSOCKS?/,
+];
+
+function shootPdfCategory(outfit) {
+  if (outfit.length > 1) return 0;
+  const { styleNo, color } = outfit[0];
+  const category = String(findStyle(styleNo, color)?.category ?? "").trim().toUpperCase();
+  const index = SHOOT_PDF_CATEGORIES.findIndex(pattern => pattern.test(category));
+  return index < 0 ? SHOOT_PDF_CATEGORIES.length : index;
+}
+
+/** Sort whole outfits per color without rearranging the saved shoot. */
 function shootStylesInOrder(shoot, order) {
-  if (order === "available") return sortedShootStyles(shoot, 1);
-  const outfits = groupBySet(getShootBlocks(shoot).flat(2));
-  if (order !== "sample" && order !== "style") return outfits.flat();
-  const rank = [...SAMPLE_STATUS_KEYS, ""];
-  const sampleRank = outfit => Math.min(...outfit.map(s => rank.indexOf(findStyle(s.styleNo, s.color)?.sampleStatus ?? "")));
-  const lowestNo = outfit => outfit.map(s => s.styleNo).sort(compareStyleNos)[0];
-  const isSet = outfit => Boolean(styleSetKey(outfit[0].styleNo, outfit[0].color));
-  const compare = order === "sample"
-    ? (a, b) => sampleRank(a) - sampleRank(b)
-    : (a, b) => (isSet(b) - isSet(a)) || compareStyleNos(lowestNo(a), lowestNo(b)) ||
-      String(a[0].color).localeCompare(String(b[0].color));
-  return outfits
-    .map((outfit, i) => ({ outfit, i }))
-    .sort((a, b) => compare(a.outfit, b.outfit) || a.i - b.i)
-    .flatMap(x => x.outfit);
+  const outfits = groupBySet(shoot.styles);
+  if (order === "style") {
+    const lowestNo = outfit => outfit.map(s => s.styleNo).sort(compareStyleNos)[0];
+    const isSet = outfit => Boolean(styleSetKey(outfit[0].styleNo, outfit[0].color));
+    return outfits.sort((a, b) => (isSet(b) - isSet(a)) || compareStyleNos(lowestNo(a), lowestNo(b)) ||
+      String(a[0].color).localeCompare(String(b[0].color))).flat();
+  }
+  if (order !== "sample" && order !== "available") return outfits.flat();
+  return outfits.map(outfit => {
+    const [month, eta] = SHOOT_SORTS.avail(outfit);
+    const keys = order === "sample" ? [SHOOT_SORTS.sample(outfit)[0], month] : [month, eta];
+    return { outfit, keys: [...keys, shootPdfCategory(outfit), outfit[0].styleNo] };
+  }).sort((a, b) => {
+    for (let i = 0; i < a.keys.length; i++) {
+      const diff = compareSortValues(a.keys[i], b.keys[i], 1);
+      if (diff) return diff;
+    }
+    return 0;
+  }).flatMap(entry => entry.outfit);
 }
 
 /**
