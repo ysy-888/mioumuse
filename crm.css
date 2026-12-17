@@ -13475,8 +13475,16 @@ body.is-po-detail-open .toolbar { display: none !important; }
 /* Phone shoot browser. The desktop shell stays mounted for existing data and auth events. */
 body:has(> #mobileShoots:not([hidden])) { padding: 0; margin: 0; min-width: 0; }
 body:has(> #mobileShoots:not([hidden])) > :not(#mobileShoots, #loginScreen, #toastStack, #appSavingOverlay, script) { display: none !important; }
+/* On a phone the wide desktop shell never lays out, not even while loading:
+   a moment of it makes the phone zoom out to fit, and the shoot view then
+   looks too wide and cut off. Same test as mobileShoots' matchMedia. */
+@media (max-width: 760px), (max-height: 520px) and (pointer: coarse) {
+  html, body { width: 100%; max-width: 100%; overflow: hidden; }
+  body { padding: 0; margin: 0; min-width: 0; }
+  body > :not(#mobileShoots, #loginScreen, #toastStack, #appSavingOverlay, script) { display: none !important; }
+}
 #mobileShoots {
-  position: fixed; inset: 0; overflow-y: auto; overscroll-behavior: contain;
+  position: fixed; inset: 0; width: 100%; max-width: 100vw; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain;
   background: #f5f6f8; color: #192335; padding: 0 14px max(12px, env(safe-area-inset-bottom));
   font-size: 15px; line-height: 1.35; -webkit-tap-highlight-color: transparent;
 }
