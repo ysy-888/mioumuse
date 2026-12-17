@@ -30,6 +30,7 @@ async function loadAndShowApp() {
     restoreSamplePhotoFolder(); // js/sample-photos.js
     refreshPoIhds(); // from now on, a new day re-works the IHDs from the PO ETAs
     switchAppView("home");
+    mobileShoots.start();
   } catch (err) {
     showIndicator(err.message || "Failed to load data.", "error");
   } finally {

@@ -13471,3 +13471,46 @@ body.is-po-detail-open .toolbar { display: none !important; }
 .month-swatches input[type=color] { width: 32px; height: 28px; padding: 0; border: none; background: transparent; cursor: pointer; }
 .month-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
 .month-actions [data-reset] { margin-right: auto; }
+
+/* Phone shoot browser. The desktop shell stays mounted for existing data and auth events. */
+body:has(> #mobileShoots:not([hidden])) { padding: 0; margin: 0; min-width: 0; }
+body:has(> #mobileShoots:not([hidden])) > :not(#mobileShoots, #loginScreen, #toastStack, #appSavingOverlay, script) { display: none !important; }
+#mobileShoots {
+  position: fixed; inset: 0; overflow-y: auto; overscroll-behavior: contain;
+  background: #f5f6f8; color: #192335; padding: 0 14px max(12px, env(safe-area-inset-bottom));
+  font-size: 15px; line-height: 1.35; -webkit-tap-highlight-color: transparent;
+}
+#mobileShoots button { font: inherit; color: inherit; background: transparent; border: 0; padding: 0; min-height: 44px; cursor: pointer; }
+#mobileShoots button:disabled { opacity: .35; }
+#mobileShoots button:active { opacity: .65; }
+#mobileShoots h1 { font-size: 26px; margin: 26px 0 18px; }
+#mobileShoots h2 { margin: 10px 0; font-size: 19px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ms-bar, .ms-link, .ms-nav, .ms-line { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.ms-bar { height: 54px; border-bottom: 1px solid #dce0e6; }
+.ms-logo { width: 115px; height: 26px; object-fit: contain; }
+#mobileShoots .ms-link { width: 100%; text-align: left; padding: 20px 16px; border-radius: 14px; background: white; border: 1px solid #dfe3ea; margin: 10px 0; font-size: 17px; font-weight: 600; justify-content: flex-start; gap: 14px; }
+.ms-link::after { content: "›"; margin-left: auto; color: #63738a; font-size: 24px; }
+.ms-link svg { width: 24px; height: 24px; }
+.ms-link small { display: block; color: #63738a; font-weight: 400; font-size: 13px; margin-top: 5px; }
+.ms-chips { display: flex; gap: 5px; margin-bottom: 7px; }
+#mobileShoots .ms-chips button { flex: 1; min-height: 36px; border-radius: 10px; background: white; border: 1px solid #dce0e6; font-size: clamp(11px,3.3vw,14px); font-weight: 600; }
+#mobileShoots .ms-chips button[aria-pressed="true"] { background: #263d5d; border-color: #263d5d; color: white; }
+.ms-search { width: 100%; border-radius: 10px; padding: 8px 12px; background: white; border: 1px solid #dce0e6; font: inherit; font-size: 16px; margin-bottom: 10px; }
+.ms-card { touch-action: pan-y pinch-zoom; background: white; border-radius: 15px; border: 1px solid #dce0e6; overflow: hidden; padding-bottom: 6px; }
+.ms-frame { display: grid; place-items: center; text-align: center; background: #edf0f4; color: #536278; height: clamp(180px, calc(100dvh - 420px), 620px); padding: 0 24px; margin-bottom: 6px; user-select: none; }
+.ms-frame:has(img) { padding: 0; grid-template: 100% / 100%; }
+.ms-frame img { width: 100%; height: 100%; object-fit: contain; }
+.ms-line { min-height: 34px; padding: 0 12px; font-size: 14px; overflow-wrap: anywhere; flex-wrap: wrap; }
+.ms-line strong { font-size: 18px; }
+.ms-line label { display: flex; align-items: center; gap: 6px; min-height: 40px; }
+.ms-line input { width: 19px; height: 19px; accent-color: #263d5d; }
+.ms-line .po-color-dates { flex-direction: row; }
+.ms-line .sample-check { padding: 0 5px; }
+.ms-line .need-sample-box { display: none; }
+.ms-line .sample-check.is-on { color: white; background: #263d5d; }
+.ms-nav { font-variant-numeric: tabular-nums; font-weight: 600; margin-top: 4px; }
+.ms-nav button { width: 82px; }
+#mobileShoots .ms-nav button:last-child { color: white; background: #263d5d; border-radius: 12px; }
+@media (max-width: 760px) {
+  #loginScreen input { font-size: 16px; }
+}

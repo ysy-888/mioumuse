@@ -1479,9 +1479,9 @@ function renderShootPane(shoot) {
   list.replaceChildren(...nodes);
 }
 
-function getShootPaneBlocks(shoot) {
+function getShootPaneBlocks(shoot, showSets = shootShowAllSets) {
   let blocks = getShootBlocks(shoot);
-  if (shootShowAllSets) {
+  if (showSets) {
     const options = getShootSetOptions(shoot);
     blocks = blocks.filter(([set]) => getStyleSetPieces(set[0].styleNo))
       .map(block => [...block, ...groupBySet(options.get(styleFamilyKey(block[0][0].styleNo)) ?? [])]);

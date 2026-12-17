@@ -38,6 +38,7 @@ async function signOut() {
 // ── Login screen ─────────────────────────────────────────────────────────────
 
 function showLoginScreen(message = "") {
+  mobileShoots.stop();
   const app = document.getElementById("appMain");
   const toolbar = document.getElementById("tradeShowsToolbar");
   if (app) app.hidden = true;
