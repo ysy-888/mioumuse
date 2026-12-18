@@ -554,6 +554,18 @@ function reportMethodHtml(r, { iconOnly = false } = {}) {
   return `${pill}<div class="method-sub">${escapeReportHtml(`${date} · ${getPhotoshootTitle(r.shoot)}${more}`)}</div>`;
 }
 
+/**
+ * A colour's samples for a CSV, as its sample pills show them: the one chosen
+ * for the shoot (TOP / SHOW / PP, "" for none), then the ones in ("TOP, PP").
+ */
+const SAMPLE_EXPORT_HEADERS = ["Sample", "Samples In"];
+function sampleExportCells(r) {
+  return [
+    getSampleStatusLabel(r.sampleStatus),
+    NEED_SAMPLE_STATUSES.filter(({ key }) => hasSample(r.style, key)).map(s => s.label).join(", "),
+  ];
+}
+
 /** The same as words, for a CSV. */
 function methodExportText(r) {
   if (r.status?.tone === "shot") return r.status.label;
@@ -575,9 +587,9 @@ function exportNeedCsv() {
     return;
   }
   downloadCsv(`Need to Shoot ${todayYmd()}`,
-    ["Style #", "Color", "Description", "Type", "Available", "Shoot", "Shoot Date", "Photoshoot", "Notes", "Category", "Season", "N41 Status", "IHD", "Added"],
+    ["Style #", "Color", "Description", "Type", "Available", ...SAMPLE_EXPORT_HEADERS, "Shoot", "Shoot Date", "Photoshoot", "Notes", "Category", "Season", "N41 Status", "IHD", "Added"],
     rows.map(r => [
-      r.styleNo, r.color, r.description, getShootReasonLabel(r.type), formatMonYY(r.availableDate),
+      r.styleNo, r.color, r.description, getShootReasonLabel(r.type), formatMonYY(r.availableDate), ...sampleExportCells(r),
       methodExportText(r),
       r.shoot?.date ?? "",
       r.shoot ? getPhotoshootTitle(r.shoot) : "",
@@ -678,7 +690,7 @@ function exportNeedPdf() {
 
 /** A shoot's styles in its order — each set's pieces together, as its pane shows them. */
 function getShootExportRows(shoot) {
-  return getShootBlocks(shoot).flat(2).map(s => styleExportFields(s.styleNo, s.color));
+  return getShootBlocks(shoot).flat(2).map(s => ({ ...styleExportFields(s.styleNo, s.color), confirmed: s.confirmed, photocard: s.photocard }));
 }
 
 function shootFileBase(shoot) {
@@ -694,11 +706,13 @@ function exportShootCsv(id) {
     return;
   }
   downloadCsv(shootFileBase(shoot),
-    ["Shoot", "Shoot Date", "Shoot Type", "Model", "Status", "#", "Style #", "Color", "Description", "Type", "Available", "Notes", "Category", "Season", "N41 Status", "IHD"],
+    ["Shoot", "Shoot Date", "Shoot Type", "Model", "Status", "#", "Style #", "Color", "Description", "Type", "Available",
+      ...SAMPLE_EXPORT_HEADERS, "Confirmed", "Photocard", "Notes", "Category", "Season", "N41 Status", "IHD"],
     rows.map((r, i) => [
       getPhotoshootTitle(shoot), shoot.date, getPhotoshootTypeLabel(shoot.type), shoot.model,
       shoot.status === "complete" ? "Complete" : "Planned",
-      i + 1, r.styleNo, r.color, r.description, getShootReasonLabel(r.type), formatMonYY(r.availableDate), r.notes,
+      i + 1, r.styleNo, r.color, r.description, getShootReasonLabel(r.type), formatMonYY(r.availableDate),
+      ...sampleExportCells(r), r.confirmed ? "Yes" : "No", r.photocard ? "Yes" : "No", r.notes,
       r.category, r.season, r.n41, r.ihd,
     ]));
   showIndicator(`Exported ${rows.length} ${rows.length === 1 ? "style" : "styles"}`, "success");
